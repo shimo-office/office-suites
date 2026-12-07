@@ -350,7 +350,7 @@ func cookiesFromProfile(p browserProfile, origin string) (string, error) {
 		_ = os.WriteFile(filepath.Join(tmp, "Local State"), b, 0o600)
 	}
 
-	noSandbox := browserSandboxDisabled()
+	noSandbox := chromeSandboxUnavailable()
 	cmd, port, logPath, cleanupLog, err := startHarvestBrowser(p.Binary, tmp, noSandbox)
 	defer cleanupLog()
 	if err != nil {

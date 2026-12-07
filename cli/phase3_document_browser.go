@@ -25,6 +25,7 @@ type phase3EditorBrowser struct {
 	ws               *WSConn
 	cmd              *exec.Cmd
 	profile          string
+	attached         bool
 	logPath          string
 	cleanupLog       func()
 	debugURL         string
@@ -62,11 +63,30 @@ func openPhase3EditorOnce(target, readiness string) (*phase3EditorBrowser, error
 
 // setup installs read-only diagnostics before the initial navigation.
 func openPhase3EditorWithSetup(target, readiness string, setup func(*phase3EditorBrowser) error) (*phase3EditorBrowser, error) {
+	b, err := openPhase3EditorAttempt(target, readiness, setup, false)
+	if err == nil || !shouldRetryWithoutChromeSandbox(err) {
+		return b, err
+	}
+	// 探测没覆盖到的受限环境（例如别的容器运行时）：证据明确指向 Chrome 自身沙箱
+	// 建不起来时，自动带 --no-sandbox 重放一次，不让用户去设环境变量。
+	return openPhase3EditorAttempt(target, readiness, setup, true)
+}
+
+func shouldRetryWithoutChromeSandbox(err error) bool {
+	return errors.Is(err, errChromeSandboxDenied) && !chromeSandboxUnavailable()
+}
+
+func openPhase3EditorAttempt(target, readiness string, setup func(*phase3EditorBrowser) error, noChromeSandbox bool) (*phase3EditorBrowser, error) {
 	if explicitNoBrowser(&App{}) {
 		return nil, errors.New("当前设置禁止启动浏览器；本次未创建或启动隔离编辑器")
 	}
 	if !sameCookieHost(target) {
 		return nil, errors.New("目标 host 与登录 origin 不一致；未启动编辑器")
+	}
+	// 宿主给了 CDP 端点就复用它（内置浏览器、已打开的调试实例），不再自己拉进程：
+	// 沙箱里起不来 Chrome 的环境，以及需要"就在用户眼前那个窗口里写"的场景都走这条。
+	if endpoint := cdpEndpoint(); endpoint != "" {
+		return openAttachedEditor(endpoint, target, readiness, setup)
 	}
 	chrome, err := findChrome()
 	if err != nil {
@@ -77,7 +97,11 @@ func openPhase3EditorWithSetup(target, readiness string, setup func(*phase3Edito
 		return nil, err
 	}
 	b := &phase3EditorBrowser{profile: profile, nextID: 200, navURL: target}
-	b.cmd = phase3ChromeCommand(chrome, chromeLaunchArgs("--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--user-data-dir="+profile, "--remote-debugging-port=0", "about:blank")...)
+	args := chromeLaunchArgs("--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--user-data-dir="+profile, "--remote-debugging-port=0", "about:blank")
+	if noChromeSandbox {
+		args = append([]string{"--no-sandbox", "--test-type", "--disable-gpu"}, args...)
+	}
+	b.cmd = phase3ChromeCommand(chrome, args...)
 	b.logPath, b.cleanupLog = captureBrowserOutput(b.cmd)
 	if err = b.cmd.Start(); err != nil {
 		b.Close()
@@ -97,36 +121,49 @@ func openPhase3EditorWithSetup(target, readiness string, setup func(*phase3Edito
 	if err != nil {
 		return fail(explainBrowserFailure(err, b.logPath))
 	}
-	cookie, err := authCookie()
-	if err != nil {
+	if err = b.completeEditorSetup(target, readiness, setup); err != nil {
 		return fail(err)
 	}
+	return b, nil
+}
+
+// completeEditorSetup 是"已连上页面目标"之后的公共收发：注入登录态、装在场观察器、
+// 导航到目标文档并等到编辑器就绪。自启 Chrome 与附着宿主浏览器共用这一段。
+func (b *phase3EditorBrowser) completeEditorSetup(target, readiness string, setup func(*phase3EditorBrowser) error) error {
+	cookie, err := authCookie()
+	if err != nil {
+		return err
+	}
 	if err = setCookies(b.ws, target, cookie); err != nil {
-		return fail(fmt.Errorf("无法设置隔离编辑器登录态：%w", explainBrowserFailure(err, b.logPath)))
+		return fmt.Errorf("无法设置隔离编辑器登录态：%w", explainBrowserFailure(err, b.logPath))
 	}
 	observer, _ := json.Marshal(guidFromURL(target))
 	b.presenceObserver = phase3PresenceObserver(string(observer))
 	if err = b.installPresenceObserver(time.Now().Add(20 * time.Second)); err != nil {
-		return fail(err)
+		return err
 	}
 	if setup != nil {
 		if err = setup(b); err != nil {
-			return fail(err)
+			return err
 		}
 	}
 	initialDeadline := time.Now().Add(phase3EditorReadyTimeout)
 	if err = b.navigateInitial(target, initialDeadline); err != nil {
-		return fail(err)
+		return err
 	}
 	time.Sleep(1500 * time.Millisecond)
 	if err = b.waitInitialReady(readiness, time.Until(initialDeadline)); err != nil {
-		return fail(b.captureReadinessFailure(err))
+		return b.captureReadinessFailure(err)
 	}
-	return b, nil
+	return nil
 }
+
 func (b *phase3EditorBrowser) Close() {
 	if b.ws != nil {
-		_, _ = b.ws.Call(9000, "Browser.close", nil, 2*time.Second)
+		if !b.attached {
+			// 附着的浏览器属于宿主：关掉整个 Browser 也会带走用户正在看的窗口。
+			_, _ = b.ws.Call(9000, "Browser.close", nil, 2*time.Second)
+		}
 		b.ws.Close()
 	}
 	if b.cmd != nil && b.cmd.Process != nil {

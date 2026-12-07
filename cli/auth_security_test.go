@@ -263,6 +263,11 @@ func TestSecureBrowserCookiesNeverDowngradeToHTTP(t *testing.T) {
 }
 
 func TestSandboxDisableRequiresAffirmativeOptIn(t *testing.T) {
+	// 测试进程本身可能已经跑在外层沙箱里（CI、Agent 终端），那样自动探测会合法降级。
+	// 这条用例只校验环境变量的语义，所以先钉住探测结果。
+	previous := confinedSandbox
+	confinedSandbox = func() bool { return false }
+	t.Cleanup(func() { confinedSandbox = previous })
 	for _, value := range []string{"", "0", "false", "no"} {
 		t.Setenv("SHIMO_NET_NO_SANDBOX", value)
 		if strings.Contains(strings.Join(chromeLaunchArgs("about:blank"), " "), "--no-sandbox") {

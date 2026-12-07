@@ -5,7 +5,7 @@ display_name_en: Shimo Office Suite Private Deployment CLI
 description: 使用 shimo-net CLI 操作 shimo.net 或私有部署的文件、轻文档、文稿、电子表格、幻灯片、应用表格与表单；按任务选择命令、查询真实参数和对象标识，并核验结果。适用于石墨在线文件操作及 CLI 排错，不用于一般本地 Office 文件编辑。
 description_zh: 石墨办公套件私有部署 CLI（包名 shimo-net-cli，命令 shimo-net），覆盖文件管理与六类在线套件的读取、编辑和核验；无账号时可查询命令契约并准备任务所需的执行计划。
 description_en: Use shimo-net-cli (command shimo-net) for file management and verified editing of Shimo light documents, rich documents, spreadsheets, slides, application tables and forms on shimo.net or private deployments. Discover action contracts and real object IDs before editing; prepare task-specific plans when sign-in is unavailable.
-version: 0.9.40
+version: 0.9.41
 author: shimo-office
 allowed-tools: Bash, Read, Write, Edit
 examples_zh:
@@ -75,6 +75,10 @@ shimo-net phase3 '<目标链接>' --action <动作> --payload '<JSON>' --json
 ## 浏览器与环境
 
 纯 API 动作优先直接执行；需要页面操作时遵循[浏览器选择规则](https://github.com/shimo-office/office-suites/blob/main/docs/scenarios.md#浏览器优先级)及用户指定通道。CLI 页面动作会启动隔离 Chrome，可能重开核验，不复用宿主标签页。只读 inspect 也可能需要浏览器；`--no-browser` 会阻止这些动作，不是改走另一浏览器。不要给所有命令机械追加该参数。
+
+受限环境（Agent 沙箱终端、容器、CI）**不需要任何环境变量，也不要让用户去设**：CLI 会探测外层沙箱并自动降级 Chrome 启动参数，探测漏判时再自动重试一次。只有当返回里明确给出该结论、且两次尝试都失败时，才建议改用系统终端运行。
+
+宿主自己提供浏览器能力时（IDE / 桌面客户端的内置浏览器、用户已开的调试实例），设 `SHIMO_NET_CDP_URL` 指向它的 CDP 端点即可让编辑器动作落在那个窗口里，CLI 不再自起 Chrome，也不会关掉宿主浏览器。宿主只提供 MCP 式标签页工具（没有 CDP 端点）时接不了，按默认方式自启，不要伪造这个变量。
 
 只有缺命令、鉴权失败或启动失败时才做相关诊断，不要求每个任务完整自检：
 

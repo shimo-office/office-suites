@@ -6,11 +6,16 @@ package main
 // 给出可执行的结论。
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
 )
+
+// errChromeSandboxDenied 标识"Chrome 自己的进程沙箱建不起来"这一类失败，
+// 让上层能用 errors.Is 判断是否需要自动降级重试，而不是去匹配中文文案。
+var errChromeSandboxDenied = errors.New("浏览器的子进程沙箱无法初始化")
 
 const (
 	browserLogMaxBytes  = 256 << 10
@@ -107,10 +112,10 @@ func explainBrowserFailure(err error, logPath string) error {
 	}
 	log := readBrowserLog(logPath)
 	if browserSandboxDenied(log) {
-		if browserSandboxDisabled() {
-			return fmt.Errorf("浏览器的子进程沙箱仍无法初始化：%w。已设置 SHIMO_NET_NO_SANDBOX=1，请确认当前环境允许启动 Chrome 的 GPU 与渲染进程", err)
+		if chromeSandboxUnavailable() {
+			return fmt.Errorf("%w：已按当前受限环境降级为 --no-sandbox 启动（SHIMO_NET_NO_SANDBOX=1 是等效状态），Chrome 仍无法拉起渲染进程：%v。请确认当前环境允许启动 Chrome 的 GPU 与渲染进程", errChromeSandboxDenied, err)
 		}
-		return fmt.Errorf("浏览器的子进程沙箱无法初始化（sandbox_init 被拒绝），Chrome 因此在启动后整体退出，与登录态无关：%w。当前进程处在受限/沙箱终端里；请改用系统终端直接运行，或设置 SHIMO_NET_NO_SANDBOX=1 后重试", err)
+		return fmt.Errorf("%w（sandbox_init 被拒绝），Chrome 因此在启动后整体退出，与登录态无关：%v。CLI 会改用 --no-sandbox 自动重试一次；若仍失败，请改用系统终端运行，或显式设置 SHIMO_NET_NO_SANDBOX=1", errChromeSandboxDenied, err)
 	}
 	if browserCrashed(log) {
 		return fmt.Errorf("浏览器进程异常退出：%w。Chrome 日志：%s", err, browserLogReason(log))
