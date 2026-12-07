@@ -5,7 +5,7 @@ display_name_en: Shimo Office Suite Private Deployment CLI
 description: 使用 shimo-net CLI 操作 shimo.net 或私有部署的文件、轻文档、文稿、电子表格、幻灯片、应用表格与表单；按任务选择命令、查询真实参数和对象标识，并核验结果。适用于石墨在线文件操作及 CLI 排错，不用于一般本地 Office 文件编辑。
 description_zh: 石墨办公套件私有部署 CLI（包名 shimo-net-cli，命令 shimo-net），覆盖文件管理与六类在线套件的读取、编辑和核验；无账号时可查询命令契约并准备任务所需的执行计划。
 description_en: Use shimo-net-cli (command shimo-net) for file management and verified editing of Shimo light documents, rich documents, spreadsheets, slides, application tables and forms on shimo.net or private deployments. Discover action contracts and real object IDs before editing; prepare task-specific plans when sign-in is unavailable.
-version: 0.9.41
+version: 0.9.42
 author: shimo-office
 allowed-tools: Bash, Read, Write, Edit
 examples_zh:
@@ -57,7 +57,7 @@ shimo-net phase3 '<目标链接>' --action <动作> --payload '<JSON>' --json
 
 | 类型 / 链接 | 适用需求与动作 | 写前先读什么 |
 |---|---|---|
-| 轻文档 `doc` / `/docs/` | `doc-format` 字符、`doc-paragraph` 段落、`doc-replace` 替换、`doc-page-width` 页宽、`doc-table` 插表、`doc-image` 插图 | 正文及页面段落，确认完整原文、从 1 开始的段落号；不能套用 `document-*` 参数。见[轻文档及通用手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-commands.md)。 |
+| 轻文档 `doc` / `/docs/` | `doc-insert` 写入文字（含空白新文档）、`doc-format` 字符、`doc-paragraph` 段落、`doc-replace` 替换、`doc-page-width` 页宽、`doc-table` 插表、`doc-image` 插图 | 正文及页面段落，确认完整原文、从 1 开始的段落号；`doc-insert` 的 `text` 允许空串（空段落），其余格式动作要求非空原文。不能套用 `document-*` 参数。见[轻文档及通用手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-commands.md)。 |
 | 文稿 `documentPro` / `/docx/` | `document-*` 字符、段落、页面、主题、文内表格及图形 | `phase3 --action document-layout-inspect`；取真实段落号、原文和结构。文内表格的 `expectedCell` 按当前坐标/文字构造，插删行列后重新读取。见[文稿手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-document-commands.md)及[布局手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-commands.md)。 |
 | 电子表格 / `/sheets/` | `editor --action sheet-values` 读区域；`editor --action sheet-update` 写值；需要导出核验的写入用 `phase3` 的 `sheet-*` | `read` 获取真实工作表名，再读目标区域。`phase3` 的 update/append/insert/delete/format/merge 必须带 `--read-range`，覆盖待核验区域。详见[编辑器与电子表格参考](https://github.com/shimo-office/office-suites/blob/main/docs/cli-reference.md)。 |
 | 幻灯片 / `/presentation/` | `slide-*` 文字、占位符、形状、表格、页面、主题、动画和放映 | `phase3 --action slide-design-inspect` 取页面、对象、主题和版式；仅取页面 ID 可用 `slide-inspect`。见[幻灯片手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-slide-commands.md)。 |

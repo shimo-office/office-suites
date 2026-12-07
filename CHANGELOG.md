@@ -638,9 +638,9 @@
 - 应用表格：空 Grid/看板/日历及筛选为空可通过绑定真实渲染器与原生记录集合验收；复制增加日期、链接和全空附件支持，仍严格比较内容与视图；删除视图按原生规则精确核验后继序号调整。
 - 表单首次编辑：只读等待原生初始化草稿保存，期间目标、权限或正文变化即拒绝；不自动重放写入。未知答卷题目错误提示指向已发布题目的真实 ID。
 
-## 0.9.41 — 2026-12-07
+## 0.9.42 — 2026-12-07
 
-本轮修的是环境适配：Agent 沙箱终端、容器里 Chrome 起不来导致整条页面动作链路失效；同时给出「复用宿主浏览器」的通道。
+本轮修两件事：Agent 沙箱终端、容器里 Chrome 起不来导致整条页面动作链路失效；轻文档缺「写入文字」的动作，空白新文档只能靠 `import` 绕开。
 
 ### 修复
 
@@ -648,15 +648,20 @@
 - 探测漏判兜底：Chrome 日志证实是其自身子进程沙箱建不起来时，`phase3` 自动带 `--no-sandbox` 重放一次。判定走哨兵错误 `errors.Is`，不匹配中文文案；无关失败（超时、网络）不重试。
 - 桌面安全默认不变：普通终端仍使用 Chrome 完整沙箱，`SHIMO_NET_NO_SANDBOX=1` 降为探测失灵时的兜底开关。
 - `session harvest` 的浏览器启动统一走同一判定，不再只在显式设置变量时才降级。
+- 空段落不再是死角：`doc-format`/`doc-paragraph` 的 `text` 校验仍然要求非空，但报错直接指向 `doc-insert`，不再让人以为「CLI 写不了空文档」。
 
 ### 新增
 
+- `doc-insert`（轻文档写入文字）：`{"paragraph":1,"text":"","position":"replace","content":["第一段","第二段"]}`。`text` 是目标段落当前正文、用于写前核对，**允许空串**——空串表示「这段现在确实是空的」，正是新建文档的状态。默认 `replace`（整段替换，空段落即填空），`after` 会在该段末尾回车撑出新段落再写入；`before` 未实现，要写在某段前面对上一段用 `after`。
+- 写入走编辑器自己的粘贴管线（与 `doc-table`/`doc-image` 同一通道），不是 SDK 调用；三份独立证据：写后逐段比对全篇（新增到位、原段落未丢、顺序未乱）、导出 md 必须含写入内容、刷新页面后重读仍与期望一致。
 - `SHIMO_NET_CDP_URL`：把页面动作附着到宿主浏览器的 CDP 端点（`http://127.0.0.1:9222` 或 `ws://…/devtools/page/<id>`）。http 端点先 `PUT /json/new` 新开标签页，失败回落 `/json/list` 复用已有页面；只接受本机回环地址；与自启路径共用登录态注入、在场观察、导航与就绪等待。
 - 附着模式退出只断开连接，不发 `Browser.close`，宿主窗口与标签页原样保留。宿主是 IDE / 桌面客户端内置浏览器，或环境本身起不了浏览器进程（沙箱、容器）时，编辑器动作可以落在用户眼前那个窗口里。
 
 ### 文档与测试
 
 - `docs/cli-reference.md`：错误表改为「CLI 自动降级、变量仅兜底」，新增「复用宿主浏览器」一节，写明附着模式的端点格式、回环限制与失败不回落。
-- `docs/agent/SKILL.md`：明确受限环境不需要任何环境变量，也不要让用户去设；宿主只提供 MCP 式标签页工具、没有 CDP 端点时按默认自启，不伪造该变量。
-- 新增 `cli/browser_sandbox_test.go`（探测判定、缓存、桌面默认、重试条件）与 `cli/browser_attach_test.go`（端点校验、新开标签、回落列表、附着 Close 不碰宿主）；`auth_security_test.go` 固定探测结果，避免在沙箱终端里跑 `go test` 假失败。
-- 全量 `go test ./cli` 通过，`make test` 的 docs-check 与 `go vet` 干净。
+- `docs/phase3-commands.md`：轻文档一节新增「写入文字」示例与语义说明（含 `replace`/`after` 区别、`before` 未实现的原因）。
+- `docs/agent/SKILL.md`：受限环境不需要任何环境变量；轻文档能力行补上 `doc-insert`，并写明它允许空段落锚点。
+- 能力目录 `capabilities.json` 新增 18.4「写入文字」，能力数 52→53，能力矩阵与 `capabilities_generated.go` 由脚本重算。
+- 新增 `cli/browser_sandbox_test.go`、`cli/browser_attach_test.go`、`cli/phase3_lightdoc_insert_test.go`；`auth_security_test.go` 固定探测结果，避免在沙箱终端里跑 `go test` 假失败。
+- 全量 `go test ./cli` 通过；真实文档验证：新建空文档 → `doc-insert` 写 3 段 → `doc-paragraph` 设标题并居中 → `read` 读回一致。

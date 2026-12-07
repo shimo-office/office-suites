@@ -23,7 +23,7 @@ func prepareLightDocParagraph(payload map[string]any) (lightDocParaSpec, error) 
 		return spec, errors.New("payload.paragraph 必须是 1 起的段落序号")
 	}
 	if strings.TrimSpace(spec.Text) == "" {
-		return spec, errors.New("payload.text 必填：必须是目标段落的完整正文，用于写入前核对")
+		return spec, errors.New("payload.text 必填：必须是目标段落的完整正文，用于写入前核对；段落为空时字符格式无处落地，请先用 doc-insert 写入文字")
 	}
 	attrs, ok := payload["attrs"].(map[string]any)
 	if !ok || len(attrs) == 0 {

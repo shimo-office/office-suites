@@ -184,6 +184,15 @@ var phase3ActionContracts = map[string]actionContract{
 		Example:   `{"width":"standard"}`,
 		Notes:     "以纸张容器 page-width-* 类验收。",
 	},
+	"doc-insert": {
+		Summary:   "向轻文档写入文字：整段替换（空段落即填空）或在该段之后新增段落",
+		Transport: "browser",
+		Required:  []string{"paragraph", "text", "content"},
+		Optional:  []string{"position"},
+		Enums:     map[string]string{"position": "replace|after"},
+		Example:   `{"paragraph":1,"text":"","content":["武汉今日天气预报","阴有小雨，5～10℃"],"position":"replace"}`,
+		Notes:     "text 是目标段落当前正文，用于写前核对；目标段落为空时传空串（这是它和 doc-format 的区别）。content 为字符串或字符串数组，每项按一段写入，不允许内含换行。默认 replace；after 会在该段后先回车再加内容。写后逐段比对全篇、导出 md 复核、刷新再读一次。",
+	},
 	"doc-table": {
 		Summary:   "在指定段落前后通过粘贴通道插入原生表格",
 		Transport: "browser",

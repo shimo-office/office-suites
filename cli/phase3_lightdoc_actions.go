@@ -51,7 +51,7 @@ func prepareLightDocFormat(payload map[string]any) (lightDocFormatSpec, error) {
 			return spec, errors.New("payload.paragraph 必须是 1 起的段落序号；全文改写请传 scope=all")
 		}
 		if strings.TrimSpace(spec.Text) == "" {
-			return spec, errors.New("payload.text 必填：必须是目标段落的完整正文，用于写入前核对")
+			return spec, errors.New("payload.text 必填：必须是目标段落的完整正文，用于写入前核对；段落为空时字符格式无处落地，请先用 doc-insert 写入文字")
 		}
 		spec.Start = int(num(payload, "start"))
 		if _, ok := payload["start"]; !ok {

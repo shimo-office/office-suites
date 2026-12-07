@@ -40,6 +40,9 @@ func (a *App) runPhase3() (runErr error) {
 	if action == "doc-replace" {
 		return a.cmdPhase3LightDocReplace()
 	}
+	if action == "doc-insert" {
+		return a.cmdPhase3LightDocInsert()
+	}
 	if action == "doc-table" {
 		return a.cmdPhase3LightDocTable()
 	}

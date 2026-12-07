@@ -49,6 +49,22 @@ shimo-net phase3 https://shimo.net/docs/<guid> --action doc-format \
 | `doc-replace` | `{"find":"旧文本","replace":"新文本","scope":"all"}` | `scope` 取 `all` 或 `first`；`replace` 必须显式给出，允许空串。 |
 | `doc-page-width` | `{"width":"standard"}` | `standard`（标准）/ `wide`（加宽）/ `full`（自适应）。控件只在标题上方 hover 出现；以纸张容器 `page-width-*` 类验收。 |
 
+写入文字（新建的空白文档也适用）：
+
+```bash
+shimo-net phase3 https://shimo.net/docs/<guid> --action doc-insert \
+  --payload '{"paragraph":1,"text":"","position":"replace","content":["今日天气预报","阴有小雨，5～10℃"]}' \
+  --out ./evidence --json
+```
+
+| 动作 | payload | 范围 |
+|---|---|---|
+| `doc-insert` | `{"paragraph":1,"text":"整段原文","position":"replace","content":["第一段","第二段"]}` | `content` 为字符串或字符串数组，每项按一段写入，不允许内含换行；默认 `replace`（整段替换，目标为空段落时就是填空），`after` 会先在该段末尾回车撑出新段落再写入。`before` 未实现，要写在某段前面对上一段用 `after`；第 1 段之前用 `replace`。 |
+
+`doc-insert` 的 `text` 同样是写前核对，但**允许空串**：空串表示「这一段现在确实是空的」，正是新建文档的状态。这与格式类动作不同——`doc-format`/`doc-paragraph` 需要可落地的选区，空段落没有文字可选，参数层会拒绝并提示先用 `doc-insert` 写入文字。
+
+写入走编辑器自己的粘贴管线（与 `doc-table`/`doc-image` 同一条通道），不是 SDK 调用。验收由三份独立证据组成：写后按段落顺序逐段比对全篇（新增、原有段落未丢、顺序未乱），导出 md 中必须出现写入内容，刷新页面后重新读取仍与期望一致。
+
 在已有段落前后插入内容（不是修改已有表格/图片）：
 
 | 动作 | payload 示例 | 范围 |

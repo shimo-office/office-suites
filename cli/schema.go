@@ -59,7 +59,7 @@ func schema() map[string]any {
 			"actionCount":        len(phase3ActionContracts),
 			"actionParams":       phase3ActionContracts,
 			"actionParamsNote":   "每个动作的 payload 契约（必填/可选/枚举/示例）。未列出的参数会被拒绝，不要试错；单看一个动作用 shimo-net schema --action <动作>。",
-			"lightdocActions":    []string{"doc-format", "doc-paragraph", "doc-replace", "doc-table", "doc-image", "doc-page-width"},
+			"lightdocActions":    []string{"doc-insert", "doc-format", "doc-paragraph", "doc-replace", "doc-table", "doc-image", "doc-page-width"},
 			"readOnlyActions":    []string{"document-layout-inspect", "table-inspect", "form-inspect", "form-draft", "form-results", "slide-inspect", "slide-design-inspect"},
 			"viewActions":        []string{"document-goto", "form-preview", "form-respondent"},
 			"exportActions":      []string{"slide-print-pdf"},
@@ -126,6 +126,7 @@ func helpText() string {
   shimo-net purge <链接>                            彻底删除（按设计拒绝，请到网页回收站操作）
   shimo-net editor <链接> --action sheet-format --payload '{"range":"工作表1!A1:C1","attrs":{"background":"#D32F2F","color":"#FFFFFF","bold":true}}'
   shimo-net phase3 <链接> --action sheet-update --payload '{"range":"工作表1!A1:B2","resource":{"values":[["产品","价格"],["A",10]]}}' --read-range 工作表1!A1:B2 --out ./evidence --json
+  shimo-net phase3 <轻文档链接> --action doc-insert --payload '{"paragraph":1,"text":"","content":["第一段","第二段"]}' --json
   shimo-net phase3 artifact ./export.docx --json
   shimo-net phase3 <应用表格链接> --action table-inspect [--table 数据表guid] --json
   shimo-net phase3 <表单链接> --action form-inspect|form-results [--out 目录] --json

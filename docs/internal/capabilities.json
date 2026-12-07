@@ -300,7 +300,7 @@
     {
       "id": 18,
       "name": "文字与段落",
-      "help": "页面操作已命令化：doc-format / doc-paragraph / doc-replace",
+      "help": "页面操作已命令化：doc-insert / doc-format / doc-paragraph / doc-replace",
       "capabilities": [
         {
           "id": "18.1",
@@ -322,6 +322,13 @@
           "mode": "页面操作",
           "entry": "phase3 <轻文档> --action doc-replace",
           "limits": "走页面查找替换面板；结果以替换前后导出全文的纯文本命中计数为证，不伪装 SDK 成功。"
+        },
+        {
+          "id": "18.4",
+          "name": "写入文字",
+          "mode": "页面操作",
+          "entry": "phase3 <轻文档> --action doc-insert",
+          "limits": "走编辑器自己的粘贴管线：replace 整段替换（目标为空段落时即填空），after 先回车再写；写前核对目标段落正文（空段落传空串），写后逐段比对全篇、导出 md 复核、刷新再读一次。不支持在段前插入与插入图片、表格以外的对象。"
         }
       ]
     },
