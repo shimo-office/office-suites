@@ -92,6 +92,13 @@ func isUnsupportedExport(err error) bool {
 }
 
 func (a *App) downloadURL(guid string) (string, error) {
+	recent, err := a.downloadRecentOption()
+	if err != nil {
+		return "", err
+	}
+	if recent != "" {
+		return a.downloadCloudURLWithRecent(guid, recent)
+	}
 	r, err := a.authRequest("/files/"+url.PathEscape(guid)+"/download?requestResourceURL=true", "GET", nil, nil, nil)
 	if err != nil {
 		return "", err
@@ -111,7 +118,7 @@ func (a *App) downloadURL(guid string) (string, error) {
 	return "", fmt.Errorf("获取下载地址失败：HTTP %d", r.Status)
 }
 
-func fetchToFile(u, dest string) (int64, error) {
+func fetchToFile(u, dest string, validate ...func(string) error) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return 0, err
 	}
@@ -146,6 +153,11 @@ func fetchToFile(u, dest string) (int64, error) {
 	}
 	if err := f.Close(); err != nil {
 		return n, err
+	}
+	for _, check := range validate {
+		if err := check(f.Name()); err != nil {
+			return n, err
+		}
 	}
 	if err := os.Rename(f.Name(), dest); err != nil {
 		return n, err
@@ -209,6 +221,13 @@ func (a *App) cmdGet() error {
 	if len(a.Pos) == 0 {
 		return errors.New("用法：shimo-net get <链接|guid|@别名> [--out <目录>]")
 	}
+	recent, err := a.downloadRecentOption()
+	if err != nil {
+		return err
+	}
+	if recent != "" && len(a.Pos) != 1 {
+		return usageError("get 接受一个文件；用 --write-to-recent=false 禁止写入最近使用")
+	}
 	format := strings.ToLower(strings.TrimSpace(a.opt("--format")))
 	if format != "" {
 		known := false
@@ -230,6 +249,9 @@ func (a *App) cmdGet() error {
 	info, err := a.fileInfo(guid)
 	if err != nil {
 		return err
+	}
+	if recent != "" && !boolv(info, "isCloudFile") {
+		return usageError("参数 --write-to-recent 只适用于下载云文件原件")
 	}
 	outDir := a.opt("--out")
 	if outDir == "" {
@@ -278,16 +300,29 @@ func (a *App) cmdGet() error {
 		return errors.New("目标是目录：请用 shimo-net pull <目录> [--out <本地目录>]")
 	}
 	got["url"] = a.urlOf(withGUID(info, guid))
+	if recent != "" {
+		got["writeToRecentRequested"] = recent == "true"
+	}
 	if a.JSON {
 		return a.printJSON(got)
 	}
 	fmt.Printf("已下载：%s（%v bytes）\n", terminalText(str(got, "file")), got["bytes"])
+	if recent != "" {
+		fmt.Printf("请求写入最近使用：%s\n", recent)
+	}
 	return nil
 }
 
 func (a *App) cmdPull() error {
 	if len(a.Pos) == 0 {
 		return errors.New("用法：shimo-net pull <文件夹/空间链接|guid|@别名> [--out <目录>] [--since 7d] [--limit N]")
+	}
+	recent, err := a.downloadRecentOption()
+	if err != nil {
+		return err
+	}
+	if recent != "" && len(a.Pos) != 1 {
+		return usageError("pull 接受一个目录；用 --write-to-recent=false 禁止写入最近使用")
 	}
 	outDir := a.opt("--out")
 	if outDir == "" {
@@ -372,6 +407,10 @@ func (a *App) cmdPull() error {
 	}
 	result := map[string]any{"ok": failed == 0, "target": a.Pos[0], "source": a.Pos[0], "dir": outDir, "since": a.opt("--since"), "count": len(manifest), "files": manifest,
 		"recursive": false, "complete": failed == 0 && unsupported == 0 && skipped == 0, "scope": "current-directory", "downloaded": downloaded, "failed": failed, "skipped": skipped, "unsupported": unsupported, "manifest": ""}
+	if recent != "" {
+		result["writeToRecentRequested"] = recent == "true"
+		result["writeToRecentScope"] = "cloud-files"
+	}
 	// A fresh hidden file avoids both remote names and prior run manifests.
 	// CreateTemp reserves exclusively; a hidden prefix alone is not a boundary.
 	manifestFile, err := os.CreateTemp(outDir, ".shimo-pull-manifest-*.json")
@@ -401,6 +440,9 @@ func (a *App) cmdPull() error {
 		return a.printJSON(result)
 	}
 	fmt.Printf("\n当前层下载完成：%d 个文件，跳过 %d 个目录，%d 个类型不支持导出；位置：%s（清单：%s）\n", downloaded, skipped, unsupported, terminalText(outDir), terminalText(manifestPath))
+	if recent != "" {
+		fmt.Printf("请求写入最近使用（云文件原件）：%s\n", recent)
+	}
 	return nil
 }
 

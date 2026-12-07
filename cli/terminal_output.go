@@ -11,6 +11,11 @@ import (
 // downloaded files retain their original values; escape only at display time.
 func terminalText(s string) string { return terminalEscape(s, false) }
 
+// terminalLogField explicitly escapes CR and LF before rendering any other controls.
+func terminalLogField(s string) string {
+	return terminalText(strings.ReplaceAll(strings.ReplaceAll(s, "\r", `\r`), "\n", `\n`))
+}
+
 // terminalContent preserves document line breaks and tabs while making terminal
 // control and bidi formatting characters visible instead of executing them.
 func terminalContent(s string) string { return terminalEscape(s, true) }

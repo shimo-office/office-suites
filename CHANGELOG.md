@@ -665,3 +665,12 @@
 - 能力目录 `capabilities.json` 新增 18.4「写入文字」，能力数 52→53，能力矩阵与 `capabilities_generated.go` 由脚本重算。
 - 新增 `cli/browser_sandbox_test.go`、`cli/browser_attach_test.go`、`cli/phase3_lightdoc_insert_test.go`；`auth_security_test.go` 固定探测结果，避免在沙箱终端里跑 `go test` 假失败。
 - 全量 `go test ./cli` 通过；真实文档验证：新建空文档 → `doc-insert` 写 3 段 → `doc-paragraph` 设标题并居中 → `read` 读回一致。
+
+## 0.9.43 — 2026-12-07
+
+- 新增四期文件、收藏、快捷访问、团队空间、模板和知识库链接命令，并扩展搜索筛选、文件列表游标和企业协作查询。
+- 支持应用表格导出 XLSX。公开站点使用异步 SDK 导出，私有部署使用同步接口，两条路径都核对工作簿结构。
+- 云附件的 `get` 和 `pull` 支持显式控制是否写入最近文件。线上读回验证覆盖启用、禁用和列表更新延迟。
+- 企业审计日志明确区分无权限、鉴权失效和请求失败。
+- 常规命令按 npm 或 GitHub 安装来源检查稳定版。发现较新版本时向 stderr 提示，安装由用户手动触发。
+- [四期命令参考](docs/cli-reference.md)收录入口、参数和部署差异。
