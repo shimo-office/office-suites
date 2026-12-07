@@ -106,7 +106,7 @@ func (a *App) cmdTable() error {
 			"verified": true, "verificationScope": "package-structure",
 		})
 	}
-	fmt.Printf("应用表格已导出为 XLSX：%s（%d bytes，结构已核验）\n", terminalText(file), size)
+	fmt.Printf("应用表格已导出为 XLSX：%s（%d bytes，结构已核验）\n", terminalLogField(file), size)
 	return nil
 }
 

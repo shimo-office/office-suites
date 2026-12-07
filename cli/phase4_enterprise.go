@@ -270,15 +270,19 @@ func (a *App) phase4OAuthIssue(profile phase4OAuthProfile, id int64) error {
 	var saved bool
 	if a.has("--out") {
 		path := expandHome(a.opt("--out"))
-		var err error
-		output, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		root, name, err := openPhase4PathParent(path)
+		if err != nil {
+			return fmt.Errorf("无法打开令牌文件目录：%w", err)
+		}
+		defer root.Close()
+		output, err = root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return fmt.Errorf("无法创建令牌文件：%w", err)
 		}
 		defer func() {
 			if !saved {
 				_ = output.Close()
-				_ = os.Remove(path)
+				_ = root.Remove(name)
 			}
 		}()
 		result["path"] = path
@@ -368,7 +372,7 @@ func phase4UploadCallbackFailure(message string) error {
 }
 
 func readPhase4IntegrationJSON(path string, dest any) error {
-	data, err := os.ReadFile(expandHome(path))
+	data, err := readPhase4LocalJSON(path)
 	if err != nil {
 		return fmt.Errorf("无法读取集成配置文件：%w", err)
 	}

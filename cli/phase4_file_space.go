@@ -62,7 +62,7 @@ func (a *App) cmdMove() error {
 	if a.JSON {
 		return a.printJSON(map[string]any{"ok": true, "parentGuid": parent, "guids": guids, "count": len(guids)})
 	}
-	fmt.Printf("已移动 %d 个文件到 %s\n", len(guids), terminalText(parent))
+	fmt.Printf("已移动 %d 个文件到 %s\n", len(guids), terminalLogField(parent))
 	return nil
 }
 
@@ -190,7 +190,7 @@ func (a *App) updateFileAccess(command, addPath, removePath, addMethod, resultKe
 	if a.JSON {
 		return a.printJSON(map[string]any{"ok": true, "guid": guid, resultKey: add})
 	}
-	fmt.Printf("%s%s：%s\n", operation, label, terminalText(guid))
+	fmt.Printf("%s%s：%s\n", operation, label, terminalLogField(guid))
 	return nil
 }
 
@@ -296,7 +296,7 @@ func (a *App) cmdSpaces() error {
 	if a.JSON {
 		return a.printJSON(map[string]any{"ok": true, "guid": guid, "url": spaceURL, "pinned": pinned})
 	}
-	fmt.Printf("已%s团队空间：%s\n", operation, terminalText(spaceURL))
+	fmt.Printf("已%s团队空间：%s\n", operation, terminalLogField(spaceURL))
 	return nil
 }
 
@@ -324,6 +324,6 @@ func (a *App) createSpace(name string) error {
 	if a.JSON {
 		return a.printJSON(map[string]any{"ok": true, "guid": guid, "name": name, "url": spaceURL, "isSpace": true})
 	}
-	fmt.Printf("已创建团队空间：%s\n%s\n", terminalText(name), terminalText(spaceURL))
+	fmt.Printf("已创建团队空间：%s\n%s\n", terminalText(name), terminalLogField(spaceURL))
 	return nil
 }

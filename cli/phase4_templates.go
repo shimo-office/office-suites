@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -122,7 +121,7 @@ func (a *App) publicTemplates(action string, args []string) error {
 func publicTemplateMetadata(path string, create bool) (map[string]any, error) {
 	body := map[string]any{}
 	if path != "" {
-		buf, err := os.ReadFile(expandHome(path))
+		buf, err := readPhase4LocalJSON(path)
 		if err != nil {
 			return nil, usageError("读取模板资料失败：%v", err)
 		}

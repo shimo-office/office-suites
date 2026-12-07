@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -61,8 +63,13 @@ func (u updateRuntime) latestNoticeVersion(dir string, now time.Time) string {
 	if isNPMUpdateBinary(path) {
 		source = "npm"
 	}
-	cachePath := filepath.Join(dir, "update-check-"+source+".json")
-	cache := readUpdateNoticeCache(cachePath)
+	cacheName := "update-check-" + source + ".json"
+	root, err := openUpdateNoticeDir(dir)
+	var cache updateNoticeCache
+	if err == nil {
+		defer root.Close()
+		cache = readUpdateNoticeCache(root, cacheName)
+	}
 	ttl := updateNoticeCacheTTL
 	if cache.Version == "" {
 		ttl = updateNoticeFailureTTL
@@ -72,7 +79,9 @@ func (u updateRuntime) latestNoticeVersion(dir string, now time.Time) string {
 		ctx, cancel := context.WithTimeout(context.Background(), updateNoticeTimeout)
 		defer cancel()
 		cache = updateNoticeCache{Version: u.fetchNoticeVersion(ctx, source), CheckedAt: now}
-		saveUpdateNoticeCache(cachePath, cache)
+		if root != nil {
+			saveUpdateNoticeCache(root, cacheName, cache)
+		}
 	}
 	if comparison, err := compareUpdateVersions(cache.Version, u.current); err == nil && comparison > 0 {
 		return cache.Version
@@ -113,9 +122,35 @@ func (u updateRuntime) fetchNoticeVersion(ctx context.Context, source string) st
 	return latest
 }
 
-func readUpdateNoticeCache(path string) updateNoticeCache {
+func openUpdateNoticeDir(dir string) (*os.Root, error) {
+	root, err := os.OpenRoot(dir)
+	if !os.IsNotExist(err) {
+		return root, err
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	volume := filepath.VolumeName(abs) + string(filepath.Separator)
+	parent, err := os.OpenRoot(volume)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	relative := strings.TrimPrefix(abs, volume)
+	if err := parent.MkdirAll(relative, 0o700); err != nil {
+		return nil, err
+	}
+	return parent.OpenRoot(relative)
+}
+
+func readUpdateNoticeCache(root *os.Root, name string) updateNoticeCache {
 	var cache updateNoticeCache
-	file, err := os.Open(path)
+	info, err := root.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return cache
+	}
+	file, err := root.Open(name)
 	if err != nil {
 		return cache
 	}
@@ -131,19 +166,16 @@ func readUpdateNoticeCache(path string) updateNoticeCache {
 	return cache
 }
 
-func saveUpdateNoticeCache(path string, cache updateNoticeCache) {
-	dir := filepath.Dir(path)
-	if os.MkdirAll(dir, 0700) != nil {
-		return
-	}
-	file, err := os.CreateTemp(dir, ".update-check-")
+func saveUpdateNoticeCache(root *os.Root, name string, cache updateNoticeCache) {
+	temp := ".update-check-" + rand.Text()
+	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return
 	}
-	defer os.Remove(file.Name())
+	defer root.Remove(temp)
 	writeErr := json.NewEncoder(file).Encode(cache)
 	closeErr := file.Close()
 	if writeErr == nil && closeErr == nil {
-		_ = os.Rename(file.Name(), path)
+		_ = root.Rename(temp, name)
 	}
 }
