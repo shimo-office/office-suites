@@ -10,7 +10,7 @@ import (
 
 // Reserve the final name atomically, so another download (or an existing file,
 // directory or symlink) cannot silently lose its place to this download.
-func fetchToUniqueFile(u, outDir, filename string) (string, int64, error) {
+func fetchToUniqueFile(u, outDir, filename string, validate ...func(string) error) (string, int64, error) {
 	// Sanitize the assembled name too: a cloud URL without an extension can
 	// leave an untrusted suffix (including NTFS stream syntax) after the base.
 	filename = sanitizeName(strings.TrimSpace(filename))
@@ -56,7 +56,7 @@ func fetchToUniqueFile(u, outDir, filename string) (string, int64, error) {
 			cleanup()
 			return "", 0, closeErr
 		}
-		n, err := fetchToFile(u, dest)
+		n, err := fetchToFile(u, dest, validate...)
 		if err != nil {
 			cleanup()
 			return "", n, err

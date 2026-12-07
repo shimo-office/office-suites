@@ -240,12 +240,19 @@ func (a *App) cmdDoctor() error {
 }
 
 func (a *App) cmdSearch() error {
-	if len(a.Pos) == 0 {
-		return errors.New("用法：shimo-net search <关键词> [--limit 20]")
+	if len(a.Pos) != 1 || strings.TrimSpace(a.Pos[0]) == "" {
+		return usageError("用法：shimo-net search <关键词> [--limit 20]")
 	}
 	keyword := a.Pos[0]
-	limit := intArg(a.opt("--limit"), 20)
-	r, err := a.authRequest("/search/files", "POST", map[string]any{"keyword": keyword}, nil, nil)
+	limit, err := positiveOption(a, "--limit", 20)
+	if err != nil {
+		return err
+	}
+	body, err := a.searchRequest(keyword, limit)
+	if err != nil {
+		return err
+	}
+	r, err := a.authRequest("/search/files", "POST", body, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -253,37 +260,75 @@ func (a *App) cmdSearch() error {
 		return fmt.Errorf("搜索失败：HTTP %d %s", r.Status, snippet(r.Raw))
 	}
 	dm := asMap(r.Data)
-	results := asSlice(dm["results"])
+	results, ok := dm["results"].([]any)
+	if !ok {
+		return errors.New("搜索响应缺少 results 列表")
+	}
 	out := []map[string]any{}
+	truncated := false
 	for _, item := range results {
 		im := asMap(item)
 		s := asMap(im["source"])
+		if str(s, "guid") == "" {
+			continue
+		}
 		isFolder := boolv(s, "isFolder") || str(s, "type") == "folder"
 		f := map[string]any{
 			"guid": str(s, "guid"), "name": str(s, "name"), "type": str(s, "type"),
 			"isFolder": isFolder, "isSpace": boolv(s, "isSpace"), "shareMode": str(s, "shareMode"),
 			"updatedAt": s["updatedAt"], "path": joinAncestors(asSlice(s["ancestors"])),
 		}
+		f["url"] = str(im, "url")
 		f["url"] = a.urlOf(withFolder(f, isFolder))
-		out = append(out, f)
-		if len(out) >= limit {
+		for _, key := range []string{"createdAt", "userId"} {
+			if value, ok := s[key]; ok {
+				f[key] = value
+			}
+		}
+		if !a.has("--page-size") && len(out) >= limit {
+			truncated = true
 			break
 		}
+		out = append(out, f)
 	}
 	if a.JSON {
-		return a.printJSON(map[string]any{"keyword": keyword, "count": len(out), "results": out})
+		return a.printJSON(map[string]any{"keyword": keyword, "count": len(out), "results": out, "next": str(dm, "next"), "truncated": truncated})
 	}
 	fmt.Printf("搜索「%s」：%d 条\n\n", terminalText(keyword), len(out))
 	for i, f := range out {
 		fmt.Println(fileRow(f, i))
 	}
+	if truncated {
+		fmt.Println("已达到本地返回上限。使用 --page-size 保留服务器整页结果。")
+	}
+	if next := str(dm, "next"); next != "" {
+		fmt.Printf("下一页参数 --params %q\n", terminalText(next))
+	}
 	return nil
 }
 
 func (a *App) listSpaces(limit int) ([]map[string]any, error) {
+	return a.spaceList(limit, "", false)
+}
+
+func (a *App) spaceList(limit int, orderBy string, pinned bool) ([]map[string]any, error) {
 	out := []map[string]any{}
-	path := "/files/spaces"
+	const spaces = "/files/spaces"
+	endpoint := spaces
+	if pinned {
+		endpoint = "/files/pinned_spaces"
+	}
+	query := url.Values{}
+	cursors := map[string]bool{}
 	for i := 0; i < 1000; i++ {
+		if orderBy != "" {
+			query.Set("orderBy", orderBy)
+			query.Set("limit", "100")
+		}
+		path := endpoint
+		if len(query) != 0 {
+			path += "?" + query.Encode()
+		}
 		r, err := a.authRequest(path, "GET", nil, nil, nil)
 		if err != nil {
 			return nil, err
@@ -292,38 +337,72 @@ func (a *App) listSpaces(limit int) ([]map[string]any, error) {
 			return nil, fmt.Errorf("读取空间列表失败：HTTP %d", r.Status)
 		}
 		j := asMap(r.Data)
-		for _, item := range asSlice(j["spaces"]) {
+		items := asSlice(j["spaces"])
+		if items == nil {
+			return nil, errors.New("空间列表响应格式无效")
+		}
+		for _, item := range items {
 			s := asMap(item)
-			out = append(out, map[string]any{"guid": str(s, "guid"), "name": str(s, "name"),
-				"url":     strings.TrimRight(a.Origin, "/") + "/space/" + str(s, "guid"),
-				"isSpace": true, "role": str(s, "role"), "updatedAt": s["updatedAt"], "fileSize": s["fileSize"]})
+			guid := str(s, "guid")
+			if guid == "" {
+				return nil, errors.New("空间列表缺少空间 GUID")
+			}
+			out = append(out, map[string]any{"guid": guid, "name": str(s, "name"),
+				"url":     a.urlOf(map[string]any{"guid": guid, "isSpace": true}),
+				"isSpace": true, "role": str(s, "role"),
+				"updatedAt": firstNonEmptyVal(s["updatedAt"], asMap(s["updated"])["time"]), "fileSize": s["fileSize"]})
 			if limit > 0 && len(out) >= limit {
 				return out, nil
 			}
 		}
 		next := str(j, "next")
-		if next == "" {
+		if pinned || next == "" {
 			return out, nil
 		}
-		if strings.HasPrefix(next, "?") {
-			path = "/files/spaces" + next
+		if cursors[next] {
+			return nil, errors.New("空间列表返回重复分页游标，扫描未完成")
+		}
+		cursors[next] = true
+		// 兼容旧部署返回的查询参数串。私有部署 1.8 返回需单独编码的游标。
+		legacy := strings.TrimPrefix(next, "?")
+		if strings.HasPrefix(legacy, "page=") || strings.HasPrefix(legacy, "pageParam=") {
+			query, err = url.ParseQuery(legacy)
+			if err != nil {
+				return nil, errors.New("空间列表分页参数无效")
+			}
 		} else {
-			path = "/files/spaces?" + next
+			query = url.Values{"pageParam": {next}}
 		}
 	}
 	return out, errors.New("空间列表分页超过安全上限，扫描未完成")
 }
 
-func (a *App) cmdSpaces() error {
+func (a *App) cmdSpacesList() error {
 	limit := intArg(a.opt("--limit"), 300)
-	out, err := a.listSpaces(limit)
+	orderBy, pinned := a.opt("--order-by"), a.has("--pinned")
+	if pinned && a.has("--order-by") {
+		return usageError("已置顶空间列表不支持 --order-by")
+	}
+	if a.has("--order-by") {
+		switch orderBy {
+		case "sharedAt", "sharedAt+asc", "sharedAt+desc", "updatedAt", "updatedAt+asc", "updatedAt+desc",
+			"createdAt", "createdAt+asc", "createdAt+desc", "name", "name+asc", "name+desc", "admin", "admin+asc", "admin+desc":
+		default:
+			return usageError("--order-by 需要团队空间 API 支持的排序字段")
+		}
+	}
+	out, err := a.spaceList(limit, orderBy, pinned)
 	if err != nil {
 		return err
 	}
 	if a.JSON {
 		return a.printJSON(map[string]any{"count": len(out), "spaces": out})
 	}
-	fmt.Printf("我参与的空间：%d 个\n\n", len(out))
+	label := "我参与的空间"
+	if pinned {
+		label = "已置顶的空间"
+	}
+	fmt.Printf("%s：%d 个\n\n", label, len(out))
 	for i, s := range out {
 		fmt.Printf("%3d. %s\n     %s\n     guid=%s", i+1, terminalText(str(s, "name")), terminalText(str(s, "url")), terminalText(str(s, "guid")))
 		if str(s, "role") != "" {
@@ -417,14 +496,7 @@ func (a *App) walkFolder(target string, visit func(map[string]any) bool) (bool, 
 		j := asMap(r.Data)
 		rows := asSlice(j["list"])
 		for index, item := range rows {
-			f := asMap(item)
-			isFolder := boolv(f, "isFolder")
-			row := map[string]any{
-				"guid": str(f, "guid"), "name": str(f, "name"), "type": str(f, "type"),
-				"isFolder": isFolder, "isSpace": boolv(f, "isSpace"), "isCloudFile": boolv(f, "isCloudFile"),
-				"fileSize": f["fileSize"], "updatedAt": f["updatedAt"], "shareMode": str(f, "shareMode"),
-				"url": a.urlOf(withFolder(f, isFolder)),
-			}
+			row := a.listedFile(asMap(item))
 			if !visit(row) {
 				return index == len(rows)-1 && folderNextURL(j) == "", nil
 			}
@@ -457,14 +529,29 @@ func (a *App) walkFolder(target string, visit func(map[string]any) bool) (bool, 
 }
 
 func (a *App) cmdLs() error {
-	if len(a.Pos) == 0 {
-		return errors.New("用法：shimo-net ls <文件夹/空间链接|guid|@别名> [--since 7d] [--limit 200]")
-	}
 	since, err := parseSince(a.opt("--since"))
 	if err != nil {
 		return err
 	}
-	rows, err := a.listFolder(a.Pos[0], intArg(a.opt("--limit"), 200))
+	limit, err := positiveOption(a, "--limit", 200)
+	if err != nil {
+		return err
+	}
+	result := map[string]any{"since": a.opt("--since")}
+	var rows []map[string]any
+	if a.has("--type") || a.has("--file-type") || a.has("--last-timestamp") || a.has("--tag-id") || a.has("--tag-type") {
+		var page map[string]any
+		rows, page, err = a.scopedFileList(limit)
+		for key, value := range page {
+			result[key] = value
+		}
+	} else {
+		if len(a.Pos) != 1 {
+			return usageError("用法：shimo-net ls <文件夹|空间> 或 ls --type used|shared|fileTag")
+		}
+		rows, err = a.listFolder(a.Pos[0], limit)
+		result["target"] = a.Pos[0]
+	}
 	if err != nil {
 		return err
 	}
@@ -478,11 +565,15 @@ func (a *App) cmdLs() error {
 		rows = filtered
 	}
 	if a.JSON {
-		return a.printJSON(map[string]any{"target": a.Pos[0], "since": a.opt("--since"), "count": len(rows), "files": rows})
+		result["count"], result["files"] = len(rows), rows
+		return a.printJSON(result)
 	}
-	fmt.Printf("共 %d 项%s：\n\n", len(rows), map[bool]string{true: "（自 " + terminalText(fmtTime(float64(since)/1000)) + "）", false: ""}[since > 0])
+	fmt.Printf("共 %d 项：\n\n", len(rows))
 	for i, f := range rows {
 		fmt.Println(fileRow(f, i))
+	}
+	if next := str(result, "nextLastTimestamp"); next != "" {
+		fmt.Printf("下一页参数 --last-timestamp %s\n", terminalText(next))
 	}
 	return nil
 }

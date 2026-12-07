@@ -9,13 +9,13 @@ func schema() map[string]any {
 		{"name": "config", "usage": "shimo-net config [show|set <url>|clear]", "desc": "查看/修改产品网址（config.json）"},
 		{"name": "login", "usage": "shimo-net login [--origin https://域名] [--new]", "desc": "浏览器登录并按 origin 保存凭据；--new 使用全新临时配置，不复用旧账号"},
 		{"name": "logout", "usage": "shimo-net logout", "desc": "退出并删除本机凭据"},
-		{"name": "search", "usage": "shimo-net search <keyword> [--limit 20]", "desc": "搜文件/文件夹/空间，返回地址"},
-		{"name": "spaces", "usage": "shimo-net spaces [--limit 300]", "desc": "列出我参与的空间"},
-		{"name": "ls", "usage": "shimo-net ls <链接|guid|@别名> [--since 7d] [--limit 200]", "desc": "列文件夹/空间里的文件"},
+		{"name": "search", "usage": "shimo-net search <keyword> [--file-type 类型] [--created-by ID[,ID]] [--created-from 日期] [--created-to 日期] [--category 类别] [--search-fields name|file_name] [--desktop] [--space 位置[,位置]] [--folder 位置[,位置]] [--limit 20 | --page-size N] [--offset N] [--params 游标]", "desc": "按范围和条件搜索文件；next 原样传回 --params"},
+		{"name": "spaces", "usage": "shimo-net spaces [list [--pinned] [--order-by 排序] [--limit 300] | create <名称> | pin <空间> | unpin <空间>]", "desc": "列出、创建、置顶和取消置顶团队空间"},
+		{"name": "ls", "usage": "shimo-net ls <目录> [--since 7d] [--limit 200] | ls --type used|shared|fileTag [--file-type 类型] [--last-timestamp 毫秒] [--tag-id ID] [--tag-type 1|2] [--limit N]", "desc": "浏览目录，或由服务器列出最近使用、共享给我和标签文件"},
 		{"name": "info", "usage": "shimo-net info <链接|guid|@别名>", "desc": "文件类型/权限/所在路径"},
-		{"name": "upload", "usage": "shimo-net upload <本地文件> [--to desktop|空间|文件夹|@别名]", "desc": "原样上传云文件；不给 --to 会列出可选位置"},
+		{"name": "upload", "usage": "shimo-net upload <本地文件> [--to 位置] | upload callback --input <回调JSON>", "desc": "上传云文件，或提交已有 S3 上传的回调"},
 		{"name": "import", "usage": "shimo-net import <本地文件> --to <位置> [--title NAME]", "desc": "md→文档, doc→文稿, xlsx→表格, pptx→幻灯片；权限需人工页面操作"},
-		{"name": "new", "usage": "shimo-net new <name> [--type doc|docx|sheet|slide|table|form|mindmap|flowchart] [--to <位置>]", "desc": "新建空白文件；doc=文档（document），docx=文稿（documentPro）"},
+		{"name": "new", "usage": "shimo-net new <name> [--type doc|docx|sheet|slide|table|form|mindmap|flowchart|weblink] [--to 位置] [--template GUID | --url URL | --form-type table|quiz]", "desc": "新建空白文件、指定子类型的表单、网页链接或使用模板"},
 		{"name": "mkdir", "usage": "shimo-net mkdir <名称> [--to <父文件夹|@别名>]", "desc": "新建文件夹"},
 		{"name": "rename", "usage": "shimo-net rename <链接|guid|@别名> <新名字>", "desc": "改名"},
 		{"name": "share", "usage": "shimo-net share <链接|guid> <private|readonly|commentable|editable|enterprise_*>", "desc": "设置 7 档分享权限，写完重新读取核对"},
@@ -24,15 +24,15 @@ func schema() map[string]any {
 		{"name": "trash", "usage": "shimo-net trash", "desc": "回收站列表"},
 		{"name": "restore", "usage": "shimo-net restore <guid>", "desc": "从回收站恢复"},
 		{"name": "read", "usage": "shimo-net read <链接|guid|@别名> [--max-chars 12000]", "desc": "读正文（文档 md；文稿/表格/幻灯片本地解析）"},
-		{"name": "pull", "usage": "shimo-net pull <链接|@别名> [--out <dir>] [--since 7d] [--limit N]", "desc": "下载当前层文件；不支持的导出类型单独计数，不算失败"},
-		{"name": "get", "usage": "shimo-net get <链接|guid|@别名> [--out <dir>] [--format md|docx|wps|pdf|jpg|xlsx|pptx] [--embed-images false]", "desc": "下载单个文件；--format 按文件类型导出（文档 md/docx/pdf/jpg，文稿 docx/wps/pdf，表格 xlsx/PDF（PDF通过页面菜单），幻灯片 pptx/pdf）"},
+		{"name": "pull", "usage": "shimo-net pull <目录> [--out 目录] [--since 7d] [--limit N] [--write-to-recent[=true|false]]", "desc": "下载当前层文件；最近使用参数仅作用于云附件"},
+		{"name": "get", "usage": "shimo-net get <目标> [--out 目录] [--format md|docx|wps|pdf|jpg|xlsx|pptx] [--embed-images false] [--write-to-recent[=true|false]]", "desc": "下载单个文件或按类型导出；最近使用参数仅适用云附件"},
 		{"name": "preview", "usage": "shimo-net preview <链接|guid|@别名>", "desc": "输出预览地址及展示契约；宿主登录状态需独立验证"},
 		{"name": "fav", "usage": "shimo-net fav <list|add|rm|show> …", "desc": "常用文件夹别名（下次直接说 @别名）"},
 		{"name": "open", "usage": "shimo-net open <链接|guid|@别名> [--default]", "desc": "打开链接；使用独立 open-profile，不注入会话或开启调试端口；--default 选择默认浏览器应用"},
 		{"name": "editor", "usage": "shimo-net editor <链接|guid|@别名> --action <动作> [--payload JSON] [--out 证据目录] [--screenshot PATH] [--verify|--no-verify]", "desc": "调用同源 API 或套件前端 SDK；历史/评论面板、保存版本、打印需 --verify；提交评论仍需页面操作"},
 		{"name": "phase2", "usage": "shimo-net phase2 …", "aliasOf": "editor", "desc": "editor 的兼容命令别名"},
 		{"name": "purge", "usage": "shimo-net purge <链接>", "desc": "按设计拒绝；彻底删除须到网页回收站人工操作"},
-		{"name": "update", "usage": "shimo-net update [--check] [--json]", "desc": "检查或安装最新稳定版；原生程序校验 SHA-256 后替换，npm 安装通过 npm 更新"},
+		{"name": "update", "usage": "shimo-net update [--check] [--json]", "desc": "检查或安装最新稳定版；常规命令发现较新版本时向 stderr 提示；原生更新校验 SHA-256，npm 安装通过 npm 更新"},
 		{"name": "version", "usage": "shimo-net version [--json]", "desc": "输出 CLI 版本"},
 		{"name": "phase3", "usage": "shimo-net phase3 <链接|guid|@别名> --action <动作> [--payload JSON] [--read-range 工作表!A1:D4] [--out 目录] [--verify]", "desc": "三期列明范围已验收，37.2 关联字段保留；逐项证据另列，artifact 仅检查本地包结构"},
 		{"name": "subscriptions", "usage": "shimo-net subscriptions [--limit 200] [--depth 3] [--open 序号|guid] [--default]", "desc": "limit 限制扫描文件数，仅对扫描到的订阅文件排序；可打开浏览器"},
@@ -40,6 +40,7 @@ func schema() map[string]any {
 		{"name": "whoami", "usage": "shimo-net whoami [--json]", "desc": "当前账号"},
 		{"name": "doctor", "usage": "shimo-net doctor [--json]", "desc": "自检（运行时/Chrome/凭据/origin）"},
 	}
+	cmds = append(cmds, phase4CommandSchema()...)
 	editor := map[string]any{"status": "api-backed", "actions": phase2ActionNames(), "verifiedActionsMeaning": "historically exercised API routes, not verification of the current invocation", "browserRequiredActions": []string{"history-show", "history-hide", "comments-show", "comments-hide", "save-version", "print", "cell-history", "sheet-freeze", "sheet-filter", "sheet-filter-clear", "sheet-export-pdf"}, "verifiedActions": []string{"mentions-list", "comments-list", "history-show", "comments-show", "save-version", "print", "cell-history", "sheet-format", "sheet-merge", "sheet-values", "sheet-update", "sheet-append", "sheet-insert", "sheet-delete", "sheet-freeze", "sheet-filter", "sheet-filter-clear", "sheet-export-pdf"}, "pageOnlyActions": keys(phase2PageOnlyActions), "transport": "same-origin-api", "fallback": "按 docs/scenarios.md#浏览器优先级 选择宿主能力；内置浏览器优先，外部浏览器需用户授权"}
 	editor["actionParams"] = editorActionContracts
 	return map[string]any{
@@ -81,8 +82,27 @@ func schema() map[string]any {
 			"localArtifactScope":           "package structure only; actionVerified=false", "automaticMutationReplay": false,
 			"acceptance": "docs/phase3-acceptance.md",
 		},
+		"phase4":        map[string]any{"matrixItems": 39, "deploymentAPI": "co-1.8.20260831", "transport": "same-origin-api", "source": "https://shimo.net/files/eqbxLkxlo9tokaW6", "automaticMutationReplay": false},
 		"subscriptions": map[string]any{"status": "supported", "endpoint": "GET /api/v1/files/{fileGuid}/update_subscription", "mode": "scan accessible files; no server-side all-subscriptions endpoint"},
 		"errors":        map[string]any{"format": "非 0 退出码 + stderr 文本；--json 时 stderr 为 {\"ok\":false,\"error\":\"...\"}"},
+	}
+}
+
+func phase4CommandSchema() []map[string]any {
+	return []map[string]any{
+		{"name": "copy", "usage": "shimo-net copy <文件> [文件…] --to <目录>", "desc": "创建副本并返回副本链接"},
+		{"name": "move", "usage": "shimo-net move <文件> [文件…] --to <目录>", "desc": "批量移入目录"},
+		{"name": "star", "usage": "shimo-net star list [--file-type 类型] | star add|remove <文件>", "desc": "管理账号收藏"},
+		{"name": "quick-access", "usage": "shimo-net quick-access list [--page N] [--file-type 数字] | quick-access add|remove <文件夹>", "desc": "管理桌面快捷入口"},
+		{"name": "templates", "usage": "shimo-net templates public list|create|update … | templates categories list|create|update … | templates personal list|save|rename … | templates use <GUID> --name 名称 [--to 目录]", "desc": "管理模板和分类，按模板创建文件"},
+		{"name": "table", "usage": "shimo-net table export <应用表格> [--out 目录]", "desc": "导出应用表格为 XLSX 并校验工作簿结构"},
+		{"name": "link", "usage": "shimo-net link set-url <网页链接文件> <新URL>", "desc": "修改已保存的网页链接地址"},
+		{"name": "collaborators", "usage": "shimo-net collaborators list <文件> [--include-inherited true|false] [--include-admin true|false]", "desc": "查看协作者和访问角色"},
+		{"name": "permissions", "usage": "shimo-net permissions get <文件>", "desc": "读取文件高级权限"},
+		{"name": "permission-requests", "usage": "shimo-net permission-requests show <申请ID>", "desc": "读取权限申请详情"},
+		{"name": "handover", "usage": "shimo-net handover list --user <用户ID>", "desc": "读取用户交接文件"},
+		{"name": "audit-log", "usage": "shimo-net audit-log types | audit-log list --from 日期 --to 日期 [--limit N] [--last-id ID] [--operator ID] [--file GUID] [--action-id ID]", "desc": "读取企业操作日志与分类"},
+		{"name": "oauth", "usage": "shimo-net oauth token --profile <配置JSON> --user <用户ID> [--out <新文件>]", "desc": "获取指定用户的 OAuth 令牌，输出有效期，按需保存令牌"},
 	}
 }
 
@@ -104,9 +124,9 @@ func helpText() string {
   shimo-net logout                                 退出并删除本机凭据
   shimo-net whoami | doctor                        账号 / 自检
   shimo-net session status|harvest|import|export|watch|logout  登录态来源 / 复用浏览器 / 宿主写入 / 导出给宿主 / 订阅变化 / 标记退出
-  shimo-net search <关键词> [--limit 20]            1 搜索
-  shimo-net spaces [--limit 300]                   2 我的空间清单
-  shimo-net ls <链接|@别名> [--since 7d]             2/12 列目录
+  shimo-net search <关键词> [--file-type 类型] [--space 位置] [--limit 20 | --page-size N] [--offset N] [--params 游标]
+  shimo-net spaces [list [--pinned] [--order-by 排序] | create 名称 | pin|unpin 空间]
+  shimo-net ls <目录> [--since 7d] | ls --type used|shared|fileTag [--limit N]
   shimo-net info <链接|@别名>                       3 文件类型/权限/路径
   shimo-net upload <本地文件> [--to <位置>]          14 上传（不给 --to 会问：桌面/空间/文件夹）
   shimo-net import <本地文件> --to <位置>            4 导入并转在线文档；权限需页面人工操作
@@ -118,7 +138,17 @@ func helpText() string {
   shimo-net audit <文件夹|@别名> [--limit 200]        9 权限巡检（默认 200，可能截断）
   shimo-net share <链接|guid> <private|readonly|commentable|editable|enterprise_*>  7 档分享权限，写完重新读取核对
   shimo-net read <链接> [--max-chars N]              11 读正文
-  shimo-net get <链接> [--out <目录>]                13 下载单个文件
+  shimo-net get <链接> [--out <目录>] [--write-to-recent[=true|false]]
+  shimo-net copy|move <文件> [文件…] --to <目录>
+  shimo-net star|quick-access list | add|remove <目标>
+  shimo-net templates public|categories|personal <操作> | use <模板GUID> --name 名称
+  shimo-net new <名称> [--template GUID | --type weblink --url URL | --type form --form-type table|quiz] [--to 目录]
+  shimo-net link set-url <网页链接文件> <新URL>
+  shimo-net table export <应用表格> [--out 目录]
+  shimo-net collaborators list <文件> | permissions get <文件> | permission-requests show <ID>
+  shimo-net handover list --user <ID> | audit-log list --from 日期 --to 日期 | audit-log types
+  shimo-net oauth token --profile <配置JSON> --user <ID> [--out <新文件>]
+  shimo-net upload callback --input <回调JSON>
   shimo-net fav <list|add|rm|show> …                15 常用文件夹别名（下次直接 @别名）
   shimo-net update [--check]                       更新到最新稳定版；--check 仅检查
   shimo-net version                                输出版本

@@ -37,6 +37,12 @@ func (a *App) uploadFile(local, parent string) (map[string]any, error) {
 }
 
 func (a *App) cmdUpload() error {
+	if len(a.Pos) > 0 && a.Pos[0] == "callback" {
+		return a.cmdUploadCallback()
+	}
+	if a.has("--input") {
+		return usageError("--input 只适用于 upload callback")
+	}
 	if len(a.Pos) == 0 {
 		return errors.New("用法：shimo-net upload <本地文件> [--to desktop|空间|文件夹|@别名]")
 	}
@@ -196,11 +202,14 @@ func (a *App) cmdImport() error {
 }
 
 func (a *App) cmdNew() error {
-	if len(a.Pos) == 0 {
-		return errors.New("用法：shimo-net new <名称> [--type doc|docx|sheet|slide|table|form|mindmap|flowchart] [--to <文件夹|@别名>]（doc=文档，docx=文稿）")
+	if len(a.Pos) != 1 || strings.TrimSpace(a.Pos[0]) == "" {
+		return usageError("用法：shimo-net new <名称> [--type <类型>] [--template <模板GUID>] [--url <网页URL>] [--form-type table|quiz] [--to <目录>]")
 	}
 	name := a.Pos[0]
 	typ := strings.ToLower(strings.TrimSpace(a.opt("--type")))
+	if typ == "weblink" || a.has("--template") || a.has("--url") || a.has("--form-type") {
+		return a.createPhase4File(name, typ)
+	}
 	if typ == "" {
 		typ = "doc"
 	}
@@ -243,8 +252,8 @@ func (a *App) cmdNew() error {
 }
 
 func (a *App) cmdMkdir() error {
-	if len(a.Pos) == 0 {
-		return errors.New("用法：shimo-net mkdir <文件夹名> [--to <父文件夹|@别名>]")
+	if len(a.Pos) != 1 || strings.TrimSpace(a.Pos[0]) == "" {
+		return usageError("用法：shimo-net mkdir <文件夹名> [--to <父文件夹|@别名>]")
 	}
 	name := a.Pos[0]
 	parent, err := a.resolveTarget(firstNonEmpty(a.opt("--to"), "desktop"))

@@ -5,7 +5,7 @@ display_name_en: Shimo Office Suite Private Deployment CLI
 description: 使用 shimo-net CLI 操作 shimo.net 或私有部署的文件、轻文档、文稿、电子表格、幻灯片、应用表格与表单；按任务选择命令、查询真实参数和对象标识，并核验结果。适用于石墨在线文件操作及 CLI 排错，不用于一般本地 Office 文件编辑。
 description_zh: 石墨办公套件私有部署 CLI（包名 shimo-net-cli，命令 shimo-net），覆盖文件管理与六类在线套件的读取、编辑和核验；无账号时可查询命令契约并准备任务所需的执行计划。
 description_en: Use shimo-net-cli (command shimo-net) for file management and verified editing of Shimo light documents, rich documents, spreadsheets, slides, application tables and forms on shimo.net or private deployments. Discover action contracts and real object IDs before editing; prepare task-specific plans when sign-in is unavailable.
-version: 0.9.42
+version: 0.9.43
 author: shimo-office
 allowed-tools: Bash, Read, Write, Edit
 examples_zh:

@@ -69,6 +69,10 @@ Agent 应按 `view.transport` 决定展示方式，不要用内置浏览器打�
 
 ### 更新 CLI
 
+常规命令会按当前安装来源检查稳定版。npm 安装查询官方 npm registry，原生安装查询 GitHub Releases。发现更高版本时，提示当前版本、新版本与 `shimo-net update`，提示写入 stderr。命令的 stdout、JSON 和退出码按原行为返回。JSON 模式下命令失败时，stderr 只保留原错误对象。相同版本、较旧版本和查询失败时保持静默，需要安装时显式执行更新命令。
+
+检查与原命令并行，网络查询有 2.5 秒上限。成功结果按安装来源缓存 6 小时，失败结果缓存 15 分钟。可用 `SHIMO_NET_NO_UPDATE_CHECK=1` 关闭常规命令的检查。
+
 ```bash
 shimo-net update --check --json  # 联网检查，不安装
 shimo-net update --json          # 更新当前安装
@@ -116,6 +120,26 @@ shimo-net version --json         # 核对当前版本
 
 位置可以是 `desktop`、可访问空间/文件夹链接或 `@别名`。上传原文件与导入在线格式是不同操作；PDF 扫描件等不支持直接导入时，可上传为云文件，不冒称已转成可编辑正文。
 
+### 私有部署 1.8 四期命令
+
+| 用途 | 命令示例及参数 |
+|---|---|
+| 复制、移动 | `copy <文件> [文件…] --to <目录>` 或 `move <文件> [文件…] --to <目录>`。复制结果返回新链接。发生部分完成或响应中断时，按 GUID 检查源和目标目录再决定是否重试。 |
+| 收藏和快速访问 | `star list`、`star add <文件>`、`star remove <文件>`。`quick-access list [--page N]`、`quick-access add <文件夹>`、`quick-access remove <文件夹>`。 |
+| 团队空间 | `spaces list --pinned`、`spaces create <名称>`、`spaces pin <空间>`、`spaces unpin <空间>`。普通列表可用 `spaces --order-by name+asc`，支持 `name`、`createdAt`、`updatedAt`、`sharedAt`、`admin`，可指定 `asc` 或 `desc`。 |
+| 公共模板 | `templates public list [--type <类型>]`、`templates public create <源文件> --name <名称> --meta <资料.json>`、`templates public update <ID> --name <新名称> [--meta <资料.json>]`。创建的资料至少包含模板类型数字 `type` 和封面地址 `img`。 |
+| 模板分类 | `templates categories list [--lang zh_CN]`、`templates categories create <分类名> --lang zh_CN --order 1`、`templates categories update <ID> --name <新名>`。 |
+| 个人模板 | `templates personal list [--page N] [--limit N] [--type 类型]`、`templates personal save <源文件> --name <名称>`、`templates personal rename <模板GUID> <新名>`。 |
+| 创建及修改文件 | `templates use <模板GUID> --name <名称> --to <目录>` 或 `new <名称> --template <模板GUID> --to <目录>`。创建知识库中的网页链接用 `new <名称> --type weblink --url <URL> --to <知识库目录>`，改地址用 `link set-url <文件> <新URL>`。表单用 `new <名称> --type form --form-type table|quiz`。 |
+| 导出和下载 | `table export <应用表格> --out <目录>` 导出 XLSX，校验本地工作簿结构。shimo.net 使用异步 SDK 导出，私有部署使用同步接口。云附件可用 `get <文件> --write-to-recent` 或 `--write-to-recent=false`，`pull` 对批次里的云附件应用同一参数。 |
+| 查协作者和权限 | `collaborators list <文件> [--include-inherited true] [--include-admin false]`、`permissions get <文件>`、`permission-requests show <申请ID>`。 |
+| 查企业数据 | `handover list --user <用户ID>`、`audit-log types`、`audit-log list --from YYYY-MM-DD --to YYYY-MM-DD [--limit N] [--last-id ID]`。审计日期按本机时区解释。当前账号明确无权查看日志时，命令退出 0，JSON 返回 `permitted: false` 和 `AUDIT_LOG_FORBIDDEN`。 |
+| 集成接口 | `oauth token --profile <本地配置.json> --user <用户ID> [--out <新文件>]`。配置含 `client_id`、`client_secret`，可选 `api_key`、`scope` 和同一部署的 `origin`。默认请求 `read`，令牌仅在指定 `--out` 时保存，终端显示有效期。使用已签名的 S3 回调资料时运行 `upload callback --input <回调.json>`，资料包含 `key`、`bucket`、`token`、`size`。 |
+
+`search` 支持 `--file-type`、`--created-by ID[,ID]`、`--created-from`、`--created-to`、`--category`、`--search-fields name|file_name`、`--desktop`、`--space` 和 `--folder`。分页用 `--page-size N`、`--offset N` 和 `--params`，将返回的 `next` 原样作为游标。兼容参数 `--limit` 限制终端输出条数，`--page-size` 保留服务端整页结果。
+
+`ls --type used` 列最近使用，`ls --type shared --file-type sheet` 列分享给我的电子表格，`ls --type fileTag --tag-id ID --tag-type 1` 按个人标签查询，标签类型 2 为企业标签。返回 `nextLastTimestamp` 时可传回 `--last-timestamp`。`--limit` 向服务端请求页大小，CLI 保留完整的返回页。部署支持的筛选项、角色与文件类型以服务端返回为准。
+
 ### 新建类型
 
 | `--type` | 文件类型 |
@@ -125,7 +149,8 @@ shimo-net version --json         # 核对当前版本
 | `sheet` | 电子表格（spreadsheet） |
 | `slide` | 幻灯片（presentation） |
 | `table` | 应用表格（table），与 sheet 不同 |
-| `form` | 表单 |
+| `form` | 表单，`--form-type table\|quiz` 可指定子类型 |
+| `weblink` | 知识库中的网页链接，需提供 `--url` |
 | `mindmap` | 思维导图 |
 | `flowchart` | 流程图 |
 
