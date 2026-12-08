@@ -69,6 +69,10 @@ Agent 应按 `view.transport` 决定展示方式，不要用内置浏览器打�
 
 ### 更新 CLI
 
+常规命令会按当前安装来源检查稳定版。npm 安装查询官方 npm registry，原生安装查询 GitHub Releases。发现更高版本时，提示当前版本、新版本与 `shimo-net update`，提示写入 stderr。命令的 stdout、JSON 和退出码按原行为返回。JSON 模式下命令失败时，stderr 只保留原错误对象。相同版本、较旧版本和查询失败时保持静默，需要安装时显式执行更新命令。
+
+检查与原命令并行，网络查询有 2.5 秒上限。成功结果按安装来源缓存 6 小时，失败结果缓存 15 分钟。可用 `SHIMO_NET_NO_UPDATE_CHECK=1` 关闭常规命令的检查。
+
 ```bash
 shimo-net update --check --json  # 联网检查，不安装
 shimo-net update --json          # 更新当前安装
@@ -116,6 +120,42 @@ shimo-net version --json         # 核对当前版本
 
 位置可以是 `desktop`、可访问空间/文件夹链接或 `@别名`。上传原文件与导入在线格式是不同操作；PDF 扫描件等不支持直接导入时，可上传为云文件，不冒称已转成可编辑正文。
 
+### 私有部署 1.8 四期命令
+
+| 用途 | 命令示例及参数 |
+|---|---|
+| 复制、移动 | `copy <文件> [文件…] --to <目录>` 或 `move <文件> [文件…] --to <目录>`。复制结果返回新链接。发生部分完成或响应中断时，按 GUID 检查源和目标目录再决定是否重试。 |
+| 收藏和快速访问 | `star list`、`star add <文件>`、`star remove <文件>`。`quick-access list [--page N]`、`quick-access add <文件夹>`、`quick-access remove <文件夹>`。 |
+| 团队空间 | `spaces list --pinned`、`spaces create <名称>`、`spaces pin <空间>`、`spaces unpin <空间>`。普通列表可用 `spaces --order-by name+asc`，支持 `name`、`createdAt`、`updatedAt`、`sharedAt`、`admin`，可指定 `asc` 或 `desc`。 |
+| 公共模板 | `templates public list [--template-type 1\|2\|3] [--category-id ID] [--type 类型] [--page N --limit N --lang 语言]` 始终调用对外 `GET /api/v1/files/system_templates`。`--template-type` 对应 `templateType`：1 系统（默认）、2 当前企业、3 我的模板；文件类型 `--type` 是另一项筛选。`--category-id` 对应 `categoryId`，我的模板不支持；`--limit` 对应 `pageSize`，默认 20，最多 100。响应保留 `list`、`total`，兼容输出 `publicTemplates`。创建用 `templates public create <源文件> --name <名称> --meta <资料.json>`，更新用 `templates public update <ID> --name <新名> [--meta <资料.json>]`。创建资料至少含数字 `type` 和封面地址 `img`，真实分类用 `extra.category_id`；创建后用 `--template-type 2` 读回，在 `extra.template_id` 取得更新 ID。 |
+| 模板分类 | `templates categories list [--lang zh_CN]`、`templates categories create <分类名> --lang zh_CN --order 1`、`templates categories update <ID> --name <新名>`。 |
+| 个人模板 | `templates personal list [--page N] [--limit N] [--type 类型]`、`templates personal save <源文件> --name <名称>`、`templates personal rename <模板GUID> <新名>`。 |
+| 创建及修改文件 | `templates use <模板GUID> --name <名称> --to <目录>` 或 `new <名称> --template <模板GUID> --to <目录>`。创建知识库中的网页链接用 `new <名称> --type weblink --url <URL> --to <知识库目录>`，改地址用 `link set-url <文件> <新URL>`。表单用 `new <名称> --type form --form-type table|quiz`。 |
+| 导出和下载 | `table export <应用表格> --out <目录>` 导出 XLSX，校验本地工作簿结构。shimo.net 使用异步 SDK 导出，私有部署使用同步接口。云附件可用 `get <文件> --write-to-recent` 或 `--write-to-recent=false`，`pull` 对批次里的云附件应用同一参数。 |
+| 查协作者和权限 | `collaborators list <文件> [--include-inherited true] [--include-admin false]`、`permissions get <文件>`、`permission-requests show <申请ID>`。 |
+| 查企业数据 | `handover list --user <用户ID>`、`audit-log types`、`audit-log list --from YYYY-MM-DD --to YYYY-MM-DD [--limit N] [--last-id ID]`。审计日期按本机时区解释。当前账号明确无权查看日志时，命令退出 0，JSON 返回 `permitted: false` 和 `AUDIT_LOG_FORBIDDEN`。 |
+| 集成接口 | `oauth token --profile <本地配置.json> --user <用户ID> [--out <新文件>]`。配置含 `client_id`、`client_secret`，可选 `api_key`、`scope` 和同一部署的 `origin`。默认请求 `read`，令牌仅在指定 `--out` 时保存，终端显示有效期。申请与直传上传的联动流程见下文；独立 `upload callback --input <回调.json>` 需要手动提供本次上传的 `key`、`bucket`、`token`、`size`。 |
+
+S3 直传必须先申请本次策略，再上传文件，最后根据返回开关决定是否由客户端回调：
+
+```bash
+shimo-net upload post-policy ./报告.pdf --to desktop --out ./upload-policy.json
+shimo-net upload send ./报告.pdf --policy ./upload-policy.json
+shimo-net info <上述返回的guid> --json
+```
+
+`post-policy` 调用 `POST /api/v1/files/upload/post_policy`，传入 `encodedFileName` 及 `x-file-parent-guid`、`x-file-size`（实际字节）、`x-file-type`。它返回的 `uploadGuid` 是上传对象标识；正式文件 `guid` 从成功回调响应取得，两者不能混用。它只申请上传，将完整 `uploadUrl`、`selfCallback` 及文件校验信息保存到新建的 0600 文件，终端不显示签名或令牌。策略文件含临时凭据，不要提交代码仓库或分享。
+
+`send` 检查同一部署、文件名、大小与 SHA-256，向 `uploadUrl.url` 发送全部 `uploadUrl.formData` 字段和文件，不发送登录 cookie。存储上传成功后，仅在 `selfCallback.enable=true` 时，按 `selfCallback.path` 回调，保留当前部署的登录会话，原样使用 `body.key/bucket/token` 并补上实际字节数 `size`；`false` 时由存储服务商回调，客户端不主动调用。成功输出 `uploaded` 和回调模式，最终登记用 `info` 读回确认。
+
+回调仅向当前部署发送同源会话；登录 cookie 不发送给对象存储。
+
+两步必须联动使用；已有外部上传流程也可手动运行 `upload callback --input ./callback.json`，但必须自行提供上述四项本次参数。回调 token 来自 `selfCallback.body.token`，不能使用登录 token 或文档示例。申请后尚未上传时不能提前回调。`send` 会在策略旁建立 `.sent` 标记，避免重复提交；遇到超时、失败或登记未确认时，先按文件名查询目标目录；已有正式文件 GUID 时再用 `info` 核对，不整条重跑。普通 `upload <文件>` 仍使用 `/files/upload`。
+
+`search` 支持 `--file-type`、`--created-by ID[,ID]`、`--created-from`、`--created-to`、`--category`、`--search-fields name|file_name`、`--desktop`、`--space` 和 `--folder`。分页用 `--page-size N`、`--offset N` 和 `--params`，将返回的 `next` 原样作为游标。兼容参数 `--limit` 限制终端输出条数，`--page-size` 保留服务端整页结果。
+
+`ls --type used` 列最近使用，`ls --type shared --file-type sheet` 列分享给我的电子表格，`ls --type fileTag --tag-id ID --tag-type 1` 按个人标签查询，标签类型 2 为企业标签。返回 `nextLastTimestamp` 时可传回 `--last-timestamp`。`--limit` 向服务端请求页大小，CLI 保留完整的返回页。部署支持的筛选项、角色与文件类型以服务端返回为准。
+
 ### 新建类型
 
 | `--type` | 文件类型 |
@@ -125,7 +165,8 @@ shimo-net version --json         # 核对当前版本
 | `sheet` | 电子表格（spreadsheet） |
 | `slide` | 幻灯片（presentation） |
 | `table` | 应用表格（table），与 sheet 不同 |
-| `form` | 表单 |
+| `form` | 表单，`--form-type table\|quiz` 可指定子类型 |
+| `weblink` | 知识库中的网页链接，需提供 `--url` |
 | `mindmap` | 思维导图 |
 | `flowchart` | 流程图 |
 

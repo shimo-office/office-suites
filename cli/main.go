@@ -9,11 +9,11 @@ import (
 	"strings"
 )
 
-const version = "0.9.42"
+const version = "0.9.44"
 
 func main() {
 	app := newApp(os.Args[1:])
-	if err := app.Run(); err != nil {
+	if err := runCLI(app, os.Stderr, checkUpdateNotice); err != nil {
 		app.fail(err)
 	}
 }
@@ -72,7 +72,14 @@ func newApp(args []string) *App {
 			a.Cmd, commandSeen = arg, true
 			continue
 		}
+		if arg == "--write-to-recent" && i+1 < len(args) && (args[i+1] == "true" || args[i+1] == "false") {
+			a.Flags[arg] = args[i+1]
+			delete(a.Bool, arg)
+			i++
+			continue
+		}
 		if isBooleanOption(arg) {
+			delete(a.Flags, arg)
 			a.Bool[arg] = true
 			continue
 		}
@@ -89,6 +96,9 @@ func newApp(args []string) *App {
 			}
 			if !hasEquals && val == "" && a.parseErr == nil {
 				a.parseErr = usageError("参数 %s 缺少值", name)
+			}
+			if name == "--write-to-recent" {
+				delete(a.Bool, name)
 			}
 			a.Flags[name] = val
 			continue
@@ -162,7 +172,12 @@ func dispatch(a *App) map[string]func() error {
 		"restore": a.cmdRestore, "purge": a.cmdPurge, "read": a.cmdRead, "pull": a.cmdPull,
 		"get": a.cmdGet, "preview": a.cmdPreview, "fav": a.cmdFav, "open": a.cmdOpen, "editor": a.cmdPhase2, "phase2": a.cmdPhase2, "subscriptions": a.cmdSubscriptions,
 		"phase3": a.cmdPhase3,
-		"mkdir":  a.cmdMkdir, "session": a.cmdSession,
+		"copy":   a.cmdCopy, "move": a.cmdMove, "star": a.cmdStar, "quick-access": a.cmdQuickAccess,
+		"templates": a.cmdTemplates, "link": a.cmdLink, "table": a.cmdTable,
+		"collaborators": a.cmdCollaborators, "permissions": a.cmdPermissions,
+		"permission-requests": a.cmdPermissionRequests, "handover": a.cmdHandover,
+		"audit-log": a.cmdAuditLog, "oauth": a.cmdOAuth,
+		"mkdir": a.cmdMkdir, "session": a.cmdSession,
 	}
 }
 
@@ -217,8 +232,12 @@ func (a *App) canRelogin(err error) bool {
 	// Only read-only commands may restart after an explicitly requested fresh
 	// login. Never automatically repeat a mutation, even outside phase3.
 	switch a.Cmd {
-	case "whoami", "doctor", "search", "spaces", "ls", "info", "audit", "trash", "read", "get", "pull", "subscriptions":
+	case "whoami", "doctor", "search", "ls", "info", "audit", "trash", "read", "subscriptions":
 		return true
+	case "get", "pull":
+		return !a.has("--write-to-recent")
+	case "spaces":
+		return len(a.Pos) == 0 || a.Pos[0] == "list"
 	case "editor", "phase2":
 		return a.opt("--action") == "sheet-values" || a.opt("--action") == "mentions-list" || a.opt("--action") == "comments-list"
 	}

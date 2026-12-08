@@ -5,7 +5,7 @@ display_name_en: Shimo Office Suite Private Deployment CLI
 description: 使用 shimo-net CLI 操作 shimo.net 或私有部署的文件、轻文档、文稿、电子表格、幻灯片、应用表格与表单；按任务选择命令、查询真实参数和对象标识，并核验结果。适用于石墨在线文件操作及 CLI 排错，不用于一般本地 Office 文件编辑。
 description_zh: 石墨办公套件私有部署 CLI（包名 shimo-net-cli，命令 shimo-net），覆盖文件管理与六类在线套件的读取、编辑和核验；无账号时可查询命令契约并准备任务所需的执行计划。
 description_en: Use shimo-net-cli (command shimo-net) for file management and verified editing of Shimo light documents, rich documents, spreadsheets, slides, application tables and forms on shimo.net or private deployments. Discover action contracts and real object IDs before editing; prepare task-specific plans when sign-in is unavailable.
-version: 0.9.42
+version: 0.9.44
 author: shimo-office
 allowed-tools: Bash, Read, Write, Edit
 examples_zh:
@@ -44,6 +44,23 @@ examples_en:
 | 仅查看链接或打印 | `preview` 返回预览入口；`editor --action print --verify` 证明打印入口；PDF 导出不等于物理打印或视觉检查。 |
 
 基础参数、创建类型、账号/会话、别名和输出字段见[完整命令参考](https://github.com/shimo-office/office-suites/blob/main/docs/cli-reference.md)。按用户场景找功能见[办公场景](https://github.com/shimo-office/office-suites/blob/main/docs/scenarios.md)。
+
+### 四期命令（0.9.43 起）
+
+| 用户要做什么 | CLI 入口与验证 |
+|---|---|
+| 按归属人、类型、时间或范围搜索 | `search '<关键词>' --file-type sheet --created-by <用户ID> --created-from YYYY-MM-DD --space <空间>`。分页用 `--page-size N` 保留服务端整页，将 `next` 传回 `--params`。 |
+| 查看最近使用、共享文件或标签 | `ls --type used`、`ls --type shared --file-type sheet`、`ls --type fileTag --tag-id <ID> --tag-type 1`。类型 1 是个人标签，2 是企业标签。沿用 `nextLastTimestamp` 作为 `--last-timestamp`，空列表是有效结果。 |
+| 批量整理或管理空间 | `copy` / `move <文件> [更多文件] --to <目录>`；账号收藏用 `star list/add/remove`，桌面快捷入口用 `quick-access list/add/remove`。团队空间用 `spaces create/pin/unpin`、`spaces list --pinned` 或 `spaces --order-by name+asc`。复制核对新 GUID，移动核对原 GUID 的父目录，置顶写后读回。 |
+| 模板、网页链接和表单 | `templates public/categories/personal` 管理对应模板或分类；`templates use <模板> --name <名称> --to <目录>` 或 `new <名称> --template <模板>` 从模板新建。知识库用 `new <名称> --type weblink --url <URL> --to <目录>` 或 `link set-url <文件> <新URL>`，检查 `verified`。创建表单可用 `new <名称> --type form --form-type quiz`（普通表单用 `table`）。 |
+| 导出应用表格或下载云附件 | 应用表格用 `table export <链接> --out <目录>`，核验范围为 XLSX 结构。附加 `get` / `pull` 的 `--write-to-recent` 或 `--write-to-recent=false` 仅作用于云附件。如需确认最近使用，在 `ls --type used` 按 GUID 有限轮询，列表更新可能延迟。 |
+| 查询协作和审计 | `collaborators list <文件>`、`permissions get <文件>`、`permission-requests show <申请ID>`、`handover list --user <用户ID>`、`audit-log types` 或 `audit-log list --from <日期> --to <日期>`。`permitted:false` 表示当前账号无权读审计日志，命令可正常退出。 |
+| S3 直传上传（0.9.44 起） | 先 `upload post-policy <文件> --to <位置> --out <新策略.json>`，再 `upload send <同一文件> --policy <策略.json>`。send 传递全部表单字段，存储请求不带登录 cookie；只在 `selfCallback.enable=true` 时保留同源会话，用本次 `body.key/bucket/token` 与实际字节数回调；false 由服务商回调。最后用回调响应的正式文件 `guid` 运行 `info` 确认登记，不能把申请阶段的 `uploadGuid` 当作文件 GUID。策略含临时凭据，不分享；`.sent` 标记存在时先核对状态。独立 `upload callback --input <JSON>` 需手动提供本次四项参数，不能填登录 token 或复用示例。 |
+| 应用集成 | `oauth token --profile <配置文件> --user <ID> [--out <新文件>]`；`upload callback --input <回调文件>` 只使用本次上传流程提供的签名参数。令牌仅在明确指定 `--out` 时写入新文件，分享结果只提供有效期等元数据。 |
+
+0.9.44 起，企业模板读回用 `templates public list --template-type 2`；该命令始终调用对外 `system_templates`。来源 1 系统（默认）、2 当前企业、3 我的模板，与文件类型 `--type` 分开；分类用 `--category-id`，来源 3 不支持。分页 `--limit` 映射 `pageSize`，最多 100，更新 ID 读 `extra.template_id`。
+
+参数和部署差异见[四期命令参考](https://github.com/shimo-office/office-suites/blob/main/docs/cli-reference.md#私有部署-18-四期命令)。
 
 ### 六类在线套件
 
@@ -91,7 +108,7 @@ shimo-net whoami --json --no-browser
 ```
 
 - `doctor.checks` 是数组，按 `name/ok/detail` 逐项判断；缺 Chrome 不等于 HTTP 动作不可用，凭据文件存在也不等于会话有效。
-- 未安装按[安装说明](https://github.com/shimo-office/office-suites/blob/main/docs/install.md)处理。`shimo-net update` 更新 CLI，不会自动更新已安装的 skill；两者需分别维护。
+- 未安装按[安装说明](https://github.com/shimo-office/office-suites/blob/main/docs/install.md)处理。常规命令发现较新稳定版时会在 stderr 提示。用 `shimo-net update --check --json` 单独检查，需安装时运行 `shimo-net update`。更新 CLI 后另行核对已安装 skill 的版本。
 - 登录或复用会话按现有授权执行。用户明确要求登录/复用、或此前已授权时不重复确认；否则说明登录将打开专用窗口并请求授权。账号、密码和验证码由用户操作。不要自行扫描凭据目录或把 cookie/token 放入命令示例、日志或回复。
 - 配置 origin 应与用户目标部署一致；不要为绕过错误擅自切换环境或账号。无权限、文件锁定或限制编辑时按返回原因处理，边界见[安全策略](https://github.com/shimo-office/office-suites/blob/main/SECURITY.md)。
 

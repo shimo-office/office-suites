@@ -69,8 +69,8 @@ jobs:
               echo "::warning::could not delete mirrored tag $tag"
           done
 
-          # The mirror's main is then replaced by one extra commit whose READMEs
-          # point at Gitee. Build it from origin/main explicitly: a tag-triggered
+          # Localize READMEs by amending the final mirror commit, preserving the
+          # source branch's phase count. Build from origin/main: a tag-triggered
           # run has a tag checked out, not the branch head.
           git fetch --no-tags origin main
           git checkout -B mirror-main FETCH_HEAD
@@ -81,5 +81,5 @@ jobs:
           fi
           git -c user.name='gitee-mirror' \
               -c user.email='gitee-mirror@users.noreply.gitee.com' \
-              commit -am 'docs: point README links at this Gitee mirror'
+              commit --amend --no-edit -- README.md README.en.md
           git push --force "$remote" 'mirror-main:refs/heads/main'

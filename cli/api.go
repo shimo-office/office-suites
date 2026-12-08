@@ -30,7 +30,7 @@ var createTypes = map[string]string{"doc": "document", "document": "document",
 	"word": "documentPro", "文稿": "documentPro",
 	"sheet": "spreadsheet", "spreadsheet": "spreadsheet",
 	"slide": "presentation", "presentation": "presentation",
-	"table": "table", "form": "form", "mindmap": "mindmap", "flowchart": "flowchart"}
+	"table": "table", "form": "form", "mindmap": "mindmap", "flowchart": "flowchart", "weblink": "weblink"}
 
 var typeRoute = map[string]string{"document": "docs", "documentPro": "docx", "spreadsheet": "sheets",
 	"presentation": "presentation", "table": "tables", "form": "forms", "flowchart": "flowcharts", "mindmap": "mindmaps"}
@@ -320,6 +320,10 @@ func typeLabel(f map[string]any) string {
 
 func guidFromURL(v string) string {
 	s := strings.TrimSpace(v)
+	wiki := regexp.MustCompile(`/wiki/(?:space/)?([A-Za-z0-9]{8,})(?:[/?#]|$)`)
+	if match := wiki.FindStringSubmatch(s); len(match) == 2 {
+		return match[1]
+	}
 	re := regexp.MustCompile(`/(folder|space|docs|docx|sheets|presentation|tables|forms|flowcharts|mindmaps|files)/([A-Za-z0-9]+)`)
 	if m := re.FindStringSubmatch(s); len(m) == 3 {
 		return m[2]

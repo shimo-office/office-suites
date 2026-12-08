@@ -103,6 +103,7 @@ shimo-net doctor --json
 | 看能做什么、如何描述任务 | [办公场景](docs/scenarios.md) |
 | 查命令、参数和返回结果 | [命令参考](docs/cli-reference.md) |
 | 查 Agent 接入说明、维护资料 | [完整文档导航](docs/README.md) |
+| 按五期查看交付与下载 | [阶段产物](docs/releases.md) |
 | 了解版本变化 | [更新记录](CHANGELOG.md) |
 
 遇到无法解决的问题，可[提交 Issue](https://github.com/shimo-office/office-suites/issues)，附版本、系统、复现步骤和去除敏感信息的错误提示。

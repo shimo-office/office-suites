@@ -109,18 +109,10 @@ func (u updateRuntime) run(check bool) (updateResult, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	body, err := u.get(ctx, updateReleaseURL, 2<<20)
+	release, latest, err := u.latestRelease(ctx)
 	if err != nil {
 		return result, err
 	}
-	var release updateRelease
-	if err = json.Unmarshal(body, &release); err != nil {
-		return result, fmt.Errorf("无法解析最新版本：%w", err)
-	}
-	if release.Draft || release.Prerelease || !strings.HasPrefix(release.Tag, "v") {
-		return result, fmt.Errorf("最新发布信息不是稳定版本")
-	}
-	latest := strings.TrimPrefix(release.Tag, "v")
 	comparison, err := compareUpdateVersions(latest, u.current)
 	if err != nil {
 		return result, err
@@ -165,6 +157,25 @@ func (u updateRuntime) run(check bool) (updateResult, error) {
 	}
 	result.Updated = true
 	return result, nil
+}
+
+func (u updateRuntime) latestRelease(ctx context.Context) (updateRelease, string, error) {
+	var release updateRelease
+	body, err := u.get(ctx, updateReleaseURL, 2<<20)
+	if err != nil {
+		return release, "", err
+	}
+	if err = json.Unmarshal(body, &release); err != nil {
+		return release, "", fmt.Errorf("无法解析最新版本：%w", err)
+	}
+	if release.Draft || release.Prerelease || !strings.HasPrefix(release.Tag, "v") {
+		return release, "", fmt.Errorf("最新发布信息不是稳定版本")
+	}
+	latest := strings.TrimPrefix(release.Tag, "v")
+	if _, err := compareUpdateVersions(latest, u.current); err != nil {
+		return release, "", err
+	}
+	return release, latest, nil
 }
 
 func updateAssetName(goos, goarch string) (string, error) {
@@ -263,7 +274,11 @@ func (u updateRuntime) response(ctx context.Context, url string) (*http.Response
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "shimo-net/"+u.current)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	if url == updateNoticeNPMURL {
+		req.Header.Set("Accept", "application/json")
+	} else {
+		req.Header.Set("Accept", "application/vnd.github+json")
+	}
 	resp, err := u.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("获取更新失败：%w", err)
