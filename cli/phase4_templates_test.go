@@ -83,7 +83,7 @@ func TestPhase4TemplatesWire(t *testing.T) {
 		field    string
 	}{
 		{13, []string{"public", "list", "--type", "docx"}, []templateRequestExpectation{
-			{"GET", "/files/system_templates?type=-6", "", 200, `{"categories":[{"id":3,"name":"分类"}],"publicTemplates":[{"guid":"template01","name":"周报","extra":{"category_id":3}}]}`},
+			{"GET", "/files/system_templates?page=1&pageSize=20&templateType=1&type=-6", "", 200, `{"categories":[{"id":3,"name":"分类"}],"publicTemplates":[{"guid":"template01","name":"周报","extra":{"category_id":3}}]}`},
 		}, "publicTemplates"},
 		{14, []string{"public", "create", "sourceguid", "--name", "周报", "--meta", meta}, []templateRequestExpectation{
 			{"POST", "/files/system_templates", `{"type":-6,"guid":"sourceguid","name":"周报","img":"https://example.com/image.png","category":"custom","extra":{"category_id":3},"templatehighlights":"易读"}`, 204, ""},
@@ -172,8 +172,8 @@ func TestPhase4LinkSetURLReadback(t *testing.T) {
 
 func TestPhase4TemplateListDeploymentVariants(t *testing.T) {
 	output, err := runTemplateRequests(t, []string{"templates", "public", "list"}, []templateRequestExpectation{
-		{"GET", "/files/system_templates", "", 200, `{"total":27,"list":[{"guid":"template01","name":"项目模板","category":"public","extra":{"template_id":7,"category_id":2}}]}`},
-		{"GET", "/files/templates/categories", "", 200, `[{"id":2,"name":"项目管理"}]`},
+		{"GET", "/files/system_templates?page=1&pageSize=20&templateType=1", "", 200, `{"total":27,"list":[{"guid":"template01","name":"项目模板","category":"public","extra":{"template_id":7,"category_id":2}}]}`},
+		{"GET", "/files/templates/categories?templateType=1", "", 200, `[{"id":2,"name":"项目管理"}]`},
 	}, (*App).Run)
 	if err != nil || len(asSlice(output["publicTemplates"])) != 1 || len(asSlice(output["categories"])) != 1 || num(output, "total") != 27 {
 		t.Fatalf("public templates = %#v, err = %v", output, err)
@@ -234,5 +234,41 @@ func TestPhase4WikiLinkTargets(t *testing.T) {
 	}, (*App).Run)
 	if err != nil || result["verified"] != true {
 		t.Fatalf("link retest = %v, %v", result, err)
+	}
+}
+
+func TestPhase4HostedPublicTemplateCatalog(t *testing.T) {
+	issueFileTransport(t, func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/api/v1/files/system_templates?categoryId=65&language=zh-CN&page=2&pageSize=3&templateType=2&type=-2" {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL)
+		}
+		return phase3Response(200, `{"categories":[{"id":65,"name":"测试"}],"list":[{"extra":{"template_id":50000662},"guid":"template01","name":"测试模板"}],"total":4}`), nil
+	})
+	got := releaseRun(t, "templates", "public", "list", "--template-type", "2", "--category-id", "65", "--type", "doc", "--page", "2", "--limit", "3", "--lang", "zh-CN")
+	rows := asSlice(got["publicTemplates"])
+	if len(rows) != 1 || str(asMap(asMap(rows[0])["extra"]), "template_id") != "50000662" || num(got, "total") != 4 {
+		t.Fatalf("unexpected hosted catalog: %#v", got)
+	}
+}
+
+func TestPhase4TemplateSourceAndPagination(t *testing.T) {
+	for _, source := range []string{"1", "2", "3"} {
+		got, err := runTemplateRequests(t, []string{"templates", "public", "list", "--template-type", source, "--limit", "100"}, []templateRequestExpectation{
+			{"GET", "/files/system_templates?page=1&pageSize=100&templateType=" + source, "", 200, `{"list":[],"total":0}`},
+		}, (*App).Run)
+		if err != nil || len(asSlice(got["publicTemplates"])) != 0 || num(got, "total") != 0 {
+			t.Fatalf("source %s: %v %v", source, got, err)
+		}
+	}
+	for _, flags := range [][]string{
+		{"--template-type", "0"}, {"--template-type", "4"}, {"--template-type", "abc"},
+		{"--template-type", "3", "--category-id", "1"}, {"--category-id", "0"}, {"--category-id", "x"},
+		{"--limit", "101"}, {"--limit", "0"}, {"--page", "0"},
+	} {
+		_, err := runTemplateRequests(t, append([]string{"templates", "public", "list"}, flags...), nil, (*App).Run)
+		var detail *commandError
+		if !errors.As(err, &detail) || detail.ExitCode != 2 {
+			t.Errorf("flags %v: %v", flags, err)
+		}
 	}
 }

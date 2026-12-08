@@ -245,7 +245,7 @@ func TestPhase4UploadCallback(t *testing.T) {
 			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
-				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/files/upload/post_policy/callback/s3" || r.Header.Get("Cookie") != "" {
+				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/files/upload/post_policy/callback/s3" || r.Header.Get("Cookie") != "sid=synthetic" {
 					t.Error("unexpected callback request")
 				}
 				var data map[string]json.RawMessage

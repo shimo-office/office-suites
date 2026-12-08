@@ -13,7 +13,7 @@ func schema() map[string]any {
 		{"name": "spaces", "usage": "shimo-net spaces [list [--pinned] [--order-by 排序] [--limit 300] | create <名称> | pin <空间> | unpin <空间>]", "desc": "列出、创建、置顶和取消置顶团队空间"},
 		{"name": "ls", "usage": "shimo-net ls <目录> [--since 7d] [--limit 200] | ls --type used|shared|fileTag [--file-type 类型] [--last-timestamp 毫秒] [--tag-id ID] [--tag-type 1|2] [--limit N]", "desc": "浏览目录，或由服务器列出最近使用、共享给我和标签文件"},
 		{"name": "info", "usage": "shimo-net info <链接|guid|@别名>", "desc": "文件类型/权限/所在路径"},
-		{"name": "upload", "usage": "shimo-net upload <本地文件> [--to 位置] | upload callback --input <回调JSON>", "desc": "上传云文件，或提交已有 S3 上传的回调"},
+		{"name": "upload", "usage": "shimo-net upload <本地文件> [--to 位置] | upload post-policy <文件> --to <位置> --out <新策略JSON> | upload send <文件> --policy <策略JSON> | upload callback --input <回调JSON>", "desc": "上传云文件；支持申请 post_policy、直传存储并按需回调，或手动提交回调"},
 		{"name": "import", "usage": "shimo-net import <本地文件> --to <位置> [--title NAME]", "desc": "md→文档, doc→文稿, xlsx→表格, pptx→幻灯片；权限需人工页面操作"},
 		{"name": "new", "usage": "shimo-net new <name> [--type doc|docx|sheet|slide|table|form|mindmap|flowchart|weblink] [--to 位置] [--template GUID | --url URL | --form-type table|quiz]", "desc": "新建空白文件、指定子类型的表单、网页链接或使用模板"},
 		{"name": "mkdir", "usage": "shimo-net mkdir <名称> [--to <父文件夹|@别名>]", "desc": "新建文件夹"},
@@ -94,7 +94,7 @@ func phase4CommandSchema() []map[string]any {
 		{"name": "move", "usage": "shimo-net move <文件> [文件…] --to <目录>", "desc": "批量移入目录"},
 		{"name": "star", "usage": "shimo-net star list [--file-type 类型] | star add|remove <文件>", "desc": "管理账号收藏"},
 		{"name": "quick-access", "usage": "shimo-net quick-access list [--page N] [--file-type 数字] | quick-access add|remove <文件夹>", "desc": "管理桌面快捷入口"},
-		{"name": "templates", "usage": "shimo-net templates public list|create|update … | templates categories list|create|update … | templates personal list|save|rename … | templates use <GUID> --name 名称 [--to 目录]", "desc": "管理模板和分类，按模板创建文件"},
+		{"name": "templates", "usage": "shimo-net templates public list [--template-type 1|2|3] [--category-id ID] [--type 类型] [--page N --limit N --lang 语言] | templates public create|update … | templates categories list|create|update … | templates personal list|save|rename … | templates use <GUID> --name 名称 [--to 目录]", "desc": "管理模板和分类，按模板创建文件"},
 		{"name": "table", "usage": "shimo-net table export <应用表格> [--out 目录]", "desc": "导出应用表格为 XLSX 并校验工作簿结构"},
 		{"name": "link", "usage": "shimo-net link set-url <网页链接文件> <新URL>", "desc": "修改已保存的网页链接地址"},
 		{"name": "collaborators", "usage": "shimo-net collaborators list <文件> [--include-inherited true|false] [--include-admin true|false]", "desc": "查看协作者和访问角色"},
@@ -141,6 +141,7 @@ func helpText() string {
   shimo-net get <链接> [--out <目录>] [--write-to-recent[=true|false]]
   shimo-net copy|move <文件> [文件…] --to <目录>
   shimo-net star|quick-access list | add|remove <目标>
+  shimo-net templates public list [--template-type 1|2|3] [--category-id ID]
   shimo-net templates public|categories|personal <操作> | use <模板GUID> --name 名称
   shimo-net new <名称> [--template GUID | --type weblink --url URL | --type form --form-type table|quiz] [--to 目录]
   shimo-net link set-url <网页链接文件> <新URL>
@@ -148,6 +149,8 @@ func helpText() string {
   shimo-net collaborators list <文件> | permissions get <文件> | permission-requests show <ID>
   shimo-net handover list --user <ID> | audit-log list --from 日期 --to 日期 | audit-log types
   shimo-net oauth token --profile <配置JSON> --user <ID> [--out <新文件>]
+  shimo-net upload post-policy <文件> --to <位置> --out <新策略JSON>
+  shimo-net upload send <同一文件> --policy <策略JSON>
   shimo-net upload callback --input <回调JSON>
   shimo-net fav <list|add|rm|show> …                15 常用文件夹别名（下次直接 @别名）
   shimo-net update [--check]                       更新到最新稳定版；--check 仅检查
