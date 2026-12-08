@@ -37,6 +37,17 @@ func (a *App) uploadFile(local, parent string) (map[string]any, error) {
 }
 
 func (a *App) cmdUpload() error {
+	if len(a.Pos) > 0 {
+		switch a.Pos[0] {
+		case "post-policy":
+			return a.cmdUploadPostPolicy()
+		case "send":
+			return a.cmdUploadSend()
+		}
+	}
+	if a.has("--policy") || a.has("--out") {
+		return usageError("--policy 仅用于 upload send，--out 仅用于 upload post-policy")
+	}
 	if len(a.Pos) > 0 && a.Pos[0] == "callback" {
 		return a.cmdUploadCallback()
 	}

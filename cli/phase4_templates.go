@@ -81,9 +81,9 @@ func (a *App) publicTemplates(action string, args []string) error {
 	switch action {
 	case "list":
 		if len(args) != 0 {
-			return usageError("用法：shimo-net templates public list [--type <类型>]")
+			return usageError("用法：shimo-net templates public list [--type <类型>] [--template-type 1|2|3 --category-id ID --page N --limit N --lang <语言>]")
 		}
-		if err := a.templateOptions("--type"); err != nil {
+		if err := a.templateOptions("--type --template-type --category-id --page --limit --lang"); err != nil {
 			return err
 		}
 		return a.listTemplates(publicTemplatesPath, "publicTemplates", false)
@@ -305,6 +305,33 @@ func (a *App) listTemplates(path, key string, paginated bool) error {
 	if a.has("--lang") {
 		query.Set("language", a.opt("--lang"))
 	}
+	if path == publicTemplatesPath {
+		source := firstNonEmpty(a.opt("--template-type"), "1")
+		if source != "1" && source != "2" && source != "3" {
+			return usageError("--template-type 可用 1（系统）、2（当前企业）、3（我的模板）")
+		}
+		if a.has("--category-id") {
+			if source == "3" {
+				return usageError("我的模板不支持 --category-id")
+			}
+			id, err := positiveOption(a, "--category-id", 0)
+			if err != nil {
+				return err
+			}
+			query.Set("categoryId", strconv.Itoa(id))
+		}
+		limit, err := positiveOption(a, "--limit", 20)
+		if err != nil {
+			return err
+		}
+		if limit > 100 {
+			return usageError("--limit 最多 100 条")
+		}
+		query.Set("templateType", source)
+		query.Set("page", firstNonEmpty(query.Get("page"), "1"))
+		query.Set("pageSize", strconv.Itoa(limit))
+		query.Del("limit")
+	}
 	response, err := a.templateListRequest(path, query)
 	if err != nil {
 		return err
@@ -334,8 +361,12 @@ func (a *App) listTemplates(path, key string, paginated bool) error {
 	}
 	result["ok"] = true
 	result[key] = items
-	if key == "publicTemplates" && len(items) != 0 && len(asSlice(result["categories"])) == 0 {
-		if categories, err := a.templateListRequest(templateCategoryPath, nil); err == nil {
+	if key == "publicTemplates" && query.Get("templateType") != "3" && len(items) != 0 && len(asSlice(result["categories"])) == 0 {
+		categoryQuery := url.Values{"templateType": {query.Get("templateType")}}
+		if query.Has("language") {
+			categoryQuery.Set("language", query.Get("language"))
+		}
+		if categories, err := a.templateListRequest(templateCategoryPath, categoryQuery); err == nil {
 			if rows := templateListItems(categories.Data, "categories"); rows != nil {
 				result["categories"] = rows
 			}

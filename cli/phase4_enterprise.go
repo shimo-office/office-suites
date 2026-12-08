@@ -342,23 +342,43 @@ func (a *App) cmdUploadCallback() error {
 	if _, err := strconv.ParseUint(size, 10, 64); err != nil {
 		return usageError("回调 JSON 的 size 必须是非负整数或对应的数字字符串")
 	}
-	r, err := a.request("/files/upload/post_policy/callback/s3", http.MethodPost, input, nil, map[string]string{"Cookie": ""}, "")
+	response, err := a.submitUploadCallback(input)
 	if err != nil {
-		return phase4UploadCallbackFailure("上传回调未获得响应")
+		return err
+	}
+	result := map[string]any{"ok": true, "httpStatus": response.Status, "key": input.Key, "bucket": input.Bucket}
+	if guid := str(asMap(response.Data), "guid"); guid != "" {
+		result["guid"] = guid
+	}
+	return a.printJSON(result)
+}
+
+func (a *App) submitUploadCallback(input phase4UploadCallbackInput) (*Response, error) {
+	r, err := a.request("/files/upload/post_policy/callback/s3", http.MethodPost, input, nil, nil, "")
+	if err != nil {
+		return nil, phase4UploadCallbackFailure("上传回调未获得响应")
 	}
 	if r.Status != http.StatusOK {
-		return phase4UploadCallbackFailure(fmt.Sprintf("上传回调失败（HTTP %d）", r.Status))
+		failure := phase4UploadCallbackFailure(fmt.Sprintf("上传回调失败（HTTP %d）", r.Status))
+		if detail, ok := failure.(*commandError); ok {
+			if code := str(asMap(r.Data), "code"); phase4PositiveID(code) {
+				detail.Result["serverCode"] = code
+			}
+		}
+		return nil, failure
 	}
 	if len(bytes.TrimSpace(r.Raw)) != 0 {
 		result := asMap(r.Data)
 		if result == nil {
-			return phase4UploadCallbackFailure("上传回调返回的 JSON 格式不正确")
+			return nil, phase4UploadCallbackFailure("上传回调返回的 JSON 格式不正确")
 		}
-		if code := str(result, "code"); code != "" && code != "0" {
-			return phase4UploadCallbackFailure("服务器拒绝上传回调")
+		for _, field := range []string{"code", "status"} {
+			if code := str(result, field); code != "" && code != "0" {
+				return nil, phase4UploadCallbackFailure("服务器拒绝上传回调")
+			}
 		}
 	}
-	return a.printJSON(map[string]any{"ok": true, "httpStatus": r.Status, "key": input.Key, "bucket": input.Bucket})
+	return r, nil
 }
 
 func phase4UploadCallbackFailure(message string) error {
