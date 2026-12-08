@@ -12,10 +12,11 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: macos-13
+          - os: ubuntu-latest
             goos: darwin
             goarch: amd64
-          - os: macos-14
+          # The CGO-free CLI cross-compiles on Ubuntu for all targets.
+          - os: ubuntu-latest
             goos: darwin
             goarch: arm64
           - os: ubuntu-latest
@@ -24,10 +25,10 @@ jobs:
           - os: ubuntu-latest
             goos: linux
             goarch: arm64
-          - os: windows-latest
+          - os: ubuntu-latest
             goos: windows
             goarch: amd64
-          - os: windows-latest
+          - os: ubuntu-latest
             goos: windows
             goarch: arm64
     runs-on: ${{ matrix.os }}
