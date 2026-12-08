@@ -27,7 +27,12 @@ func (a *App) uploadFile(local, parent string) (map[string]any, error) {
 	if r.Status != 200 {
 		return nil, fmt.Errorf("上传失败：HTTP %d %s", r.Status, snippet(r.Raw))
 	}
-	m, _ := r.Data.(map[string]any)
+	m, ok := r.Data.(map[string]any)
+	guid, validGUID := m["guid"].(string)
+	if !ok || !validGUID || strings.TrimSpace(guid) == "" {
+		return nil, &commandError{Message: "上传请求已返回，但响应缺少有效文件 guid；文件可能已上传，请先核对目标目录，禁止自动重放",
+			Result: map[string]any{"stage": "upload-response", "mutationAttempted": true, "mayHaveApplied": true, "noReplay": true}, NoReplay: true}
+	}
 	return m, nil
 }
 
@@ -75,10 +80,10 @@ func (a *App) cmdUpload() error {
 	if a.JSON {
 		return a.printJSON(o)
 	}
-	fmt.Printf("上传完成：%s\n", str(o, "name"))
+	fmt.Printf("上传完成：%s\n", terminalText(str(o, "name")))
 	pm := asMap(o["parent"])
-	fmt.Printf("位置：%s\n", firstNonEmpty(str(pm, "name"), str(pm, "guid")))
-	fmt.Printf("链接：%s\n", str(o, "url"))
+	fmt.Printf("位置：%s\n", terminalText(firstNonEmpty(str(pm, "name"), str(pm, "guid"))))
+	fmt.Printf("链接：%s\n", terminalText(str(o, "url")))
 	fmt.Println("提示：这是原样云文件；要转成在线文档/表格/幻灯片请用 import")
 	return nil
 }
@@ -137,15 +142,15 @@ func (a *App) cmdImport() error {
 	}
 	cloud, err := a.uploadFile(local, parent)
 	if err != nil {
-		return err
+		return &commandError{Message: "导入的上传阶段失败；请先核查目标目录，禁止自动重放：" + err.Error(), Result: map[string]any{"stage": "upload", "mutationMayHaveApplied": true}, NoReplay: true}
 	}
 	tid, err := a.importFile(str(cloud, "guid"), typ)
 	if err != nil {
-		return err
+		return &commandError{Message: "文件已上传，但导入未确认完成：" + err.Error(), Result: map[string]any{"stage": "import", "uploaded": true, "cloudGuid": str(cloud, "guid")}, NoReplay: true}
 	}
 	done, err := a.importProgress(tid, 120*time.Second)
 	if err != nil {
-		return err
+		return &commandError{Message: "导入任务已提交，但完成状态未确认：" + err.Error(), Result: map[string]any{"stage": "import-progress", "uploaded": true, "cloudGuid": str(cloud, "guid"), "taskId": tid}, NoReplay: true}
 	}
 	guid := nestedString(done, "file", "guid")
 	if guid == "" {
@@ -153,10 +158,14 @@ func (a *App) cmdImport() error {
 	}
 	info, err := a.fileInfo(guid)
 	if err != nil {
-		return err
+		return &commandError{Message: fmt.Sprintf("导入任务完成（guid %s），但读取文件信息失败：%v", guid, err), Result: map[string]any{"stage": "readback", "guid": guid, "taskId": tid, "cloudGuid": str(cloud, "guid")}, NoReplay: true}
 	}
 	if title := a.opt("--title"); title != "" {
-		_, _ = a.renameFile(guid, title)
+		if _, err := a.renameFile(guid, title); err != nil {
+			return &commandError{Message: fmt.Sprintf("已导入 %q（guid %s），但改名失败：%v；请核查该文件后单独重试 rename，不要重新导入", str(info, "name"), guid, err),
+				Result: map[string]any{"imported": true, "renamed": false, "requestedTitle": title, "name": str(info, "name"), "guid": guid, "type": str(info, "type"), "url": a.urlOf(withGUID(info, guid)), "stage": "rename"}, NoReplay: true}
+		}
+		info = withGUID(info, guid)
 		info["name"] = title
 	}
 	result := map[string]any{"ok": true, "name": str(info, "name"), "guid": guid, "type": str(info, "type"),
@@ -165,10 +174,10 @@ func (a *App) cmdImport() error {
 	if a.JSON {
 		return a.printJSON(result)
 	}
-	fmt.Printf("导入完成：%s\n", str(result, "name"))
-	fmt.Printf("类型：%s（%s）\n", str(result, "typeLabel"), str(result, "type"))
-	fmt.Printf("链接：%s\n", str(result, "url"))
-	fmt.Printf("当前权限：%s（%s）\n", str(result, "shareMode"), shareModes[str(result, "shareMode")])
+	fmt.Printf("导入完成：%s\n", terminalText(str(result, "name")))
+	fmt.Printf("类型：%s（%s）\n", terminalText(str(result, "typeLabel")), terminalText(str(result, "type")))
+	fmt.Printf("链接：%s\n", terminalText(str(result, "url")))
+	fmt.Printf("当前权限：%s（%s）\n", terminalText(str(result, "shareMode")), shareModes[str(result, "shareMode")])
 	fmt.Printf("\n权限变更（限制编辑、高级权限、成员级授权）必须由人工在石墨网页完成。\n")
 	return nil
 }
@@ -184,7 +193,7 @@ func (a *App) cmdNew() error {
 	}
 	shimoType := createTypes[typ]
 	if shimoType == "" {
-		return fmt.Errorf("不支持的新建类型：%s（可用：doc=文档 / docx=文稿 / sheet=表格 / slide=幻灯片 / table=表格 / form=表单 / mindmap=思维导图 / flowchart=流程图）", typ)
+		return fmt.Errorf("不支持的新建类型：%s（可用：doc=文档 / docx=文稿 / sheet=电子表格 / slide=幻灯片 / table=应用表格 / form=表单 / mindmap=思维导图 / flowchart=流程图）", typ)
 	}
 	parent, err := a.resolveTarget(firstNonEmpty(a.opt("--to"), "desktop"))
 	if err != nil {
@@ -205,16 +214,18 @@ func (a *App) cmdNew() error {
 	guid := m[2]
 	info, err := a.fileInfo(guid)
 	if err != nil {
-		return err
+		return &commandError{Message: fmt.Sprintf("已创建文件（guid %s），但读取信息失败；请核对该文件，禁止自动重放创建：%v", guid, err),
+			Result: map[string]any{"stage": "readback", "created": true, "guid": guid, "name": name,
+				"mutationAttempted": true, "noReplay": true}, NoReplay: true}
 	}
 	o := map[string]any{"ok": true, "name": str(info, "name"), "guid": guid, "type": str(info, "type"),
 		"typeLabel": typeLabel(info), "url": a.urlOf(withGUID(info, guid)), "shareMode": str(info, "shareMode")}
 	if a.JSON {
 		return a.printJSON(o)
 	}
-	fmt.Printf("新建完成：%s（%s）\n", str(o, "name"), str(o, "typeLabel"))
-	fmt.Printf("链接：%s\n", str(o, "url"))
-	fmt.Printf("当前权限：%s\n", str(o, "shareMode"))
+	fmt.Printf("新建完成：%s（%s）\n", terminalText(str(o, "name")), terminalText(str(o, "typeLabel")))
+	fmt.Printf("链接：%s\n", terminalText(str(o, "url")))
+	fmt.Printf("当前权限：%s\n", terminalText(str(o, "shareMode")))
 	return nil
 }
 
@@ -242,15 +253,17 @@ func (a *App) cmdMkdir() error {
 	guid := m[1]
 	info, err := a.fileInfo(guid)
 	if err != nil {
-		return err
+		return &commandError{Message: fmt.Sprintf("已创建文件（guid %s），但读取信息失败；请核对该文件，禁止自动重放创建：%v", guid, err),
+			Result: map[string]any{"stage": "readback", "created": true, "guid": guid, "name": name,
+				"mutationAttempted": true, "noReplay": true}, NoReplay: true}
 	}
 	o := map[string]any{"ok": true, "name": firstNonEmpty(str(info, "name"), name), "guid": guid, "type": "folder",
 		"typeLabel": "文件夹", "url": a.urlOf(withGUID(info, guid)), "parent": parent}
 	if a.JSON {
 		return a.printJSON(o)
 	}
-	fmt.Printf("已新建文件夹：%s\n", str(o, "name"))
-	fmt.Printf("链接：%s\n", str(o, "url"))
+	fmt.Printf("已新建文件夹：%s\n", terminalText(str(o, "name")))
+	fmt.Printf("链接：%s\n", terminalText(str(o, "url")))
 	return nil
 }
 
@@ -285,8 +298,8 @@ func (a *App) cmdRename() error {
 	if a.JSON {
 		return a.printJSON(o)
 	}
-	fmt.Printf("已改名：%s\n", str(o, "name"))
-	fmt.Printf("链接：%s\n", str(o, "url"))
+	fmt.Printf("已改名：%s\n", terminalText(str(o, "name")))
+	fmt.Printf("链接：%s\n", terminalText(str(o, "url")))
 	return nil
 }
 
@@ -318,8 +331,8 @@ func (a *App) cmdDelete() error {
 	if a.JSON {
 		return a.printJSON(o)
 	}
-	fmt.Printf("已删除（进回收站，可恢复）：%s\n", str(o, "name"))
-	fmt.Printf("恢复：shimo-net restore %s\n", guid)
+	fmt.Printf("已删除（进回收站，可恢复）：%s\n", terminalText(str(o, "name")))
+	fmt.Printf("恢复：shimo-net restore %s\n", terminalText(guid))
 	return nil
 }
 
@@ -360,11 +373,11 @@ func (a *App) cmdTrash() error {
 	}
 	fmt.Printf("回收站：%d 项\n\n", len(rows))
 	for i, f := range rows {
-		fmt.Printf("%2d. [%s] %s", i+1, str(f, "type"), str(f, "name"))
+		fmt.Printf("%2d. [%s] %s", i+1, terminalText(str(f, "type")), terminalText(str(f, "name")))
 		if fmtTime(f["deletedAt"]) != "" {
-			fmt.Printf("  删除=%s", fmtTime(f["deletedAt"]))
+			fmt.Printf("  删除=%s", terminalText(fmtTime(f["deletedAt"])))
 		}
-		fmt.Printf("\n    guid=%s\n", str(f, "guid"))
+		fmt.Printf("\n    guid=%s\n", terminalText(str(f, "guid")))
 	}
 	return nil
 }
@@ -392,12 +405,12 @@ func (a *App) cmdRestore() error {
 		return a.printJSON(o)
 	}
 	if str(o, "name") != "" {
-		fmt.Printf("已恢复：%s\n", str(o, "name"))
+		fmt.Printf("已恢复：%s\n", terminalText(str(o, "name")))
 	} else {
 		fmt.Println("已恢复")
 	}
 	if str(o, "url") != "" {
-		fmt.Printf("链接：%s\n", str(o, "url"))
+		fmt.Printf("链接：%s\n", terminalText(str(o, "url")))
 	}
 	return nil
 }

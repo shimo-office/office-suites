@@ -21,7 +21,7 @@ else
   TMP_BIN="$BIN.tmp.$$"
   if ! curl -fL --retry 2 --connect-timeout 15 "$URL" -o "$TMP_BIN"; then
     rm -f "$TMP_BIN"
-    echo "下载失败。请安装 Go 1.22+ 后重试，或手动从 release 页面下载 $URL"
+    echo "下载失败。请安装 Go 1.26.11+ 后重试，或手动从 release 页面下载 $URL"
     exit 1
   fi
   chmod +x "$TMP_BIN"
@@ -30,7 +30,7 @@ fi
 
 if [ -d "$HOME/.dsh" ]; then
   mkdir -p "$HOME/.dsh/skills/shimo-net-cli"
-  cp "$DIR/cli/SKILL.md" "$HOME/.dsh/skills/shimo-net-cli/SKILL.md"
+  cp "$DIR/docs/agent/SKILL.md" "$HOME/.dsh/skills/shimo-net-cli/SKILL.md"
   echo "技能：~/.dsh/skills/shimo-net-cli"
 fi
 
@@ -41,5 +41,5 @@ esac
 
 echo ""
 echo "== 完成 =="
-"$BIN" doctor || true
+"$BIN" version
 echo "首次使用：shimo-net init && shimo-net login"

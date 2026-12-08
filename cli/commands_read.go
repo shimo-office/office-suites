@@ -43,34 +43,39 @@ func (a *App) probeOrigin(origin string) (int, error) {
 }
 
 func (a *App) cmdInit() error {
-	if v := a.opt("--origin"); v != "" {
-		if err := a.setOrigin(v); err != nil {
-			return err
-		}
-	} else {
-		if err := a.ensureOrigin(); err != nil {
-			return err
-		}
-		if readConfig()["origin"] == nil {
-			if err := a.setOrigin(a.Origin); err != nil {
-				return err
-			}
-		}
+	origin := a.opt("--origin")
+	if origin == "" {
+		origin = a.Origin
 	}
-	status, err := a.probeOrigin(a.Origin)
+	status, err := a.validateAndSaveOrigin(origin)
 	if err != nil {
 		return err
 	}
-	if status != 200 && status != 401 && status != 403 {
-		return fmt.Errorf("网址可达但接口返回 HTTP %d，请确认是石墨办公套件地址：%s", status, a.Origin)
+	if a.JSON && !a.has("--login") {
+		return a.printJSON(map[string]any{"ok": true, "origin": a.Origin, "status": status, "configFile": configPath()})
 	}
-	fmt.Printf("产品网址：%s\n", a.Origin)
-	fmt.Printf("配置已保存：%s\n", configPath())
+	fmt.Printf("产品网址：%s\n", terminalText(a.Origin))
+	fmt.Printf("配置已保存：%s\n", terminalText(configPath()))
 	fmt.Printf("接口可达（HTTP %d）。下一步：shimo-net login\n", status)
 	if a.has("--login") {
 		return a.cmdLogin()
 	}
 	return nil
+}
+
+func (a *App) validateAndSaveOrigin(value string) (int, error) {
+	origin, err := normalizeOrigin(value)
+	if err != nil {
+		return 0, err
+	}
+	status, err := a.probeOrigin(origin)
+	if err != nil {
+		return status, err
+	}
+	if status != 200 && status != 401 && status != 403 {
+		return status, fmt.Errorf("网址可达但接口返回 HTTP %d，请确认是石墨办公套件地址：%s", status, origin)
+	}
+	return status, a.setOrigin(origin)
 }
 
 func (a *App) cmdConfig() error {
@@ -88,10 +93,10 @@ func (a *App) cmdConfig() error {
 		if a.JSON {
 			return a.printJSON(o)
 		}
-		fmt.Printf("产品网址：%s（来源：%s）\n", a.Origin, a.OriginSource)
-		fmt.Printf("配置文件：%s\n", configPath())
+		fmt.Printf("产品网址：%s（来源：%s）\n", terminalText(a.Origin), terminalText(a.OriginSource))
+		fmt.Printf("配置文件：%s\n", terminalText(configPath()))
 		if os.Getenv("SHIMO_NET_ORIGIN") != "" {
-			fmt.Printf("环境变量：SHIMO_NET_ORIGIN=%s（优先级最高）\n", a.Origin)
+			fmt.Printf("环境变量：SHIMO_NET_ORIGIN=%s（优先级最高）\n", terminalText(a.Origin))
 		}
 		return nil
 	case "set", "use":
@@ -105,14 +110,14 @@ func (a *App) cmdConfig() error {
 		if v == "" {
 			return errors.New("用法：shimo-net config set <https://产品域名>")
 		}
-		if err := a.setOrigin(v); err != nil {
-			return err
-		}
-		status, err := a.probeOrigin(a.Origin)
+		status, err := a.validateAndSaveOrigin(v)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("已保存：%s（HTTP %d）\n", a.Origin, status)
+		if a.JSON {
+			return a.printJSON(map[string]any{"ok": true, "origin": a.Origin, "status": status, "configFile": configPath()})
+		}
+		fmt.Printf("已保存：%s（HTTP %d）\n", terminalText(a.Origin), status)
 		return nil
 	case "clear", "reset":
 		cfg := readConfig()
@@ -140,7 +145,7 @@ func (a *App) cmdWhoami() error {
 	if a.JSON {
 		return a.printJSON(me)
 	}
-	fmt.Printf("%s <%s>（id %s）\n", str(me, "name"), str(me, "email"), str(me, "id"))
+	fmt.Printf("%s <%s>（id %s）\n", terminalText(str(me, "name")), terminalText(str(me, "email")), terminalText(str(me, "id")))
 	return nil
 }
 
@@ -159,16 +164,13 @@ func (a *App) usersMe() (map[string]any, error) {
 func (a *App) cmdDoctor() error {
 	// Resolve the effective session first.  On a machine that only has a Chrome
 	// login, this triggers the browser bridge before the checks are built.
-	_, _ = authCookie()
+	_, _ = a.requestCookie()
 	chrome, _ := findChrome()
 	storageLabel := "macOS Keychain"
 	if runtime.GOOS == "windows" {
 		storageLabel = "Windows Credential Manager"
 	}
 	storage := map[string]string{"keychain": storageLabel, "file": "本机文件 0600", "env": "环境变量 SHIMO_NET_COOKIE"}[credSource()]
-	if storage == "" {
-		storage = "浏览器复用（Chrome/Chromium）"
-	}
 	if storage == "" {
 		storage = "未登录"
 	}
@@ -211,17 +213,14 @@ func (a *App) cmdDoctor() error {
 	o["checks"] = checks
 
 	if a.JSON {
-		if err := a.printJSON(o); err != nil {
-			return err
-		}
 		if !ok {
-			return errors.New("doctor: 有检查项未通过")
+			return &commandError{Message: "doctor: 有检查项未通过", Result: o, NoReplay: true}
 		}
-		return nil
+		return a.printJSON(o)
 	}
 	for _, k := range []string{"version", "runtime", "chrome", "agentBrowser", "home", "origin", "originSource", "configFile", "credentialsFile", "storage", "account"} {
 		if v := o[k]; v != nil {
-			fmt.Printf("%s: %v\n", k, v)
+			fmt.Printf("%s: %s\n", k, terminalText(fmt.Sprint(v)))
 		}
 	}
 	fmt.Println("检查项：")
@@ -230,7 +229,7 @@ func (a *App) cmdDoctor() error {
 		if !boolv(c, "ok") {
 			mark = "🔴"
 		}
-		fmt.Printf("  %s   %-12s  %s\n", mark, str(c, "name"), str(c, "detail"))
+		fmt.Printf("  %s   %-12s  %s\n", mark, terminalText(str(c, "name")), terminalText(str(c, "detail")))
 	}
 	if !ok {
 		fmt.Println("结果： 🔴 doctor: FAIL")
@@ -274,7 +273,7 @@ func (a *App) cmdSearch() error {
 	if a.JSON {
 		return a.printJSON(map[string]any{"keyword": keyword, "count": len(out), "results": out})
 	}
-	fmt.Printf("搜索「%s」：%d 条\n\n", keyword, len(out))
+	fmt.Printf("搜索「%s」：%d 条\n\n", terminalText(keyword), len(out))
 	for i, f := range out {
 		fmt.Println(fileRow(f, i))
 	}
@@ -304,7 +303,7 @@ func (a *App) listSpaces(limit int) ([]map[string]any, error) {
 		}
 		next := str(j, "next")
 		if next == "" {
-			break
+			return out, nil
 		}
 		if strings.HasPrefix(next, "?") {
 			path = "/files/spaces" + next
@@ -312,7 +311,7 @@ func (a *App) listSpaces(limit int) ([]map[string]any, error) {
 			path = "/files/spaces?" + next
 		}
 	}
-	return out, nil
+	return out, errors.New("空间列表分页超过安全上限，扫描未完成")
 }
 
 func (a *App) cmdSpaces() error {
@@ -326,12 +325,12 @@ func (a *App) cmdSpaces() error {
 	}
 	fmt.Printf("我参与的空间：%d 个\n\n", len(out))
 	for i, s := range out {
-		fmt.Printf("%3d. %s\n     %s\n     guid=%s", i+1, str(s, "name"), str(s, "url"), str(s, "guid"))
+		fmt.Printf("%3d. %s\n     %s\n     guid=%s", i+1, terminalText(str(s, "name")), terminalText(str(s, "url")), terminalText(str(s, "guid")))
 		if str(s, "role") != "" {
-			fmt.Printf("  角色=%s", str(s, "role"))
+			fmt.Printf("  角色=%s", terminalText(str(s, "role")))
 		}
 		if fmtTime(s["updatedAt"]) != "" {
-			fmt.Printf("  更新=%s", fmtTime(s["updatedAt"]))
+			fmt.Printf("  更新=%s", terminalText(fmtTime(s["updatedAt"])))
 		}
 		fmt.Println()
 	}
@@ -375,57 +374,86 @@ func (a *App) ancestors(guid string) ([]map[string]any, error) {
 }
 
 func (a *App) listFolder(target string, limit int) ([]map[string]any, error) {
-	guid, err := a.resolveTarget(target)
+	out := []map[string]any{}
+	_, err := a.walkFolder(target, func(row map[string]any) bool {
+		out = append(out, row)
+		return limit <= 0 || len(out) < limit
+	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+func folderNextURL(page map[string]any) string {
+	switch next := page["nextURL"].(type) {
+	case string:
+		return next
+	case map[string]any:
+		return firstNonEmpty(str(next, "url"), str(next, "nextURL"))
+	}
+	return ""
+}
+
+// walkFolder reports whether every page was visited. The visitor can stop at a
+// file budget without treating intervening folders as scanned files.
+func (a *App) walkFolder(target string, visit func(map[string]any) bool) (bool, error) {
+	guid, err := a.resolveTarget(target)
+	if err != nil {
+		return false, err
 	}
 	if guid == "" {
 		guid = "Desktop"
 	}
 	path := "/files?folder=" + url.QueryEscape(guid)
-	out := []map[string]any{}
 	for i := 0; i < 1000; i++ {
 		r, err := a.authRequest(path, "GET", nil, nil, nil)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		if r.Status != 200 {
-			return nil, fmt.Errorf("读取文件夹失败：HTTP %d %s", r.Status, snippet(r.Raw))
+			return false, fmt.Errorf("读取文件夹失败：HTTP %d", r.Status)
 		}
 		j := asMap(r.Data)
-		for _, item := range asSlice(j["list"]) {
+		rows := asSlice(j["list"])
+		for index, item := range rows {
 			f := asMap(item)
 			isFolder := boolv(f, "isFolder")
-			out = append(out, map[string]any{
+			row := map[string]any{
 				"guid": str(f, "guid"), "name": str(f, "name"), "type": str(f, "type"),
 				"isFolder": isFolder, "isSpace": boolv(f, "isSpace"), "isCloudFile": boolv(f, "isCloudFile"),
 				"fileSize": f["fileSize"], "updatedAt": f["updatedAt"], "shareMode": str(f, "shareMode"),
 				"url": a.urlOf(withFolder(f, isFolder)),
-			})
-			if limit > 0 && len(out) >= limit {
-				return out, nil
+			}
+			if !visit(row) {
+				return index == len(rows)-1 && folderNextURL(j) == "", nil
 			}
 		}
-		next := ""
-		switch n := j["nextURL"].(type) {
-		case string:
-			next = n
-		case map[string]any:
-			next = str(n, "url")
-			if next == "" {
-				next = str(n, "nextURL")
-			}
-		}
+		next := folderNextURL(j)
 		if next == "" {
-			break
+			return true, nil
 		}
-		next = strings.Replace(next, a.Origin, "", 1)
-		if !strings.HasPrefix(next, "/") {
-			next = "/" + next
+		base, _ := url.Parse(strings.TrimRight(a.Origin, "/") + "/api/v1" + path)
+		ref, err := url.Parse(next)
+		if err != nil {
+			return false, fmt.Errorf("文件夹分页链接无效：%w", err)
 		}
-		path = next
+		resolved := base.ResolveReference(ref)
+		if resolved.User != nil || resolved.Fragment != "" || !sameCredentialOrigin(resolved.String(), a.Origin) {
+			return false, errors.New("文件夹分页链接必须属于当前登录站点")
+		}
+		originURL, _ := url.Parse(a.Origin)
+		nextPath := strings.TrimPrefix(resolved.Path, strings.TrimRight(originURL.Path, "/"))
+		nextPath = strings.TrimPrefix(nextPath, "/api/v1")
+		if nextPath != "/files" {
+			return false, errors.New("文件夹分页链接不是文件列表接口")
+		}
+		path = nextPath
+		if resolved.RawQuery != "" {
+			path += "?" + resolved.RawQuery
+		}
 	}
-	return out, nil
+	return false, errors.New("文件夹分页超过安全上限，扫描未完成")
 }
 
 func (a *App) cmdLs() error {
@@ -452,7 +480,7 @@ func (a *App) cmdLs() error {
 	if a.JSON {
 		return a.printJSON(map[string]any{"target": a.Pos[0], "since": a.opt("--since"), "count": len(rows), "files": rows})
 	}
-	fmt.Printf("共 %d 项%s：\n\n", len(rows), map[bool]string{true: "（自 " + fmtTime(float64(since)/1000) + "）", false: ""}[since > 0])
+	fmt.Printf("共 %d 项%s：\n\n", len(rows), map[bool]string{true: "（自 " + terminalText(fmtTime(float64(since)/1000)) + "）", false: ""}[since > 0])
 	for i, f := range rows {
 		fmt.Println(fileRow(f, i))
 	}
@@ -490,15 +518,15 @@ func (a *App) cmdInfo() error {
 	if a.JSON {
 		return a.printJSON(o)
 	}
-	fmt.Printf("名称：%s\n", str(o, "name"))
-	fmt.Printf("类型：%s（%s）%s\n", str(o, "typeLabel"), str(o, "type"), map[bool]string{true: " · 云文件", false: ""}[boolv(o, "isCloudFile")])
-	fmt.Printf("链接：%s\n", str(o, "url"))
-	fmt.Printf("权限：%s（%s）\n", str(o, "shareMode"), shareModes[str(o, "shareMode")])
+	fmt.Printf("名称：%s\n", terminalText(str(o, "name")))
+	fmt.Printf("类型：%s（%s）%s\n", terminalText(str(o, "typeLabel")), terminalText(str(o, "type")), map[bool]string{true: " · 云文件", false: ""}[boolv(o, "isCloudFile")])
+	fmt.Printf("链接：%s\n", terminalText(str(o, "url")))
+	fmt.Printf("权限：%s（%s）\n", terminalText(str(o, "shareMode")), shareModes[str(o, "shareMode")])
 	if str(o, "path") != "" {
-		fmt.Printf("路径：%s\n", str(o, "path"))
+		fmt.Printf("路径：%s\n", terminalText(str(o, "path")))
 	}
 	if fmtTime(o["updatedAt"]) != "" {
-		fmt.Printf("更新：%s\n", fmtTime(o["updatedAt"]))
+		fmt.Printf("更新：%s\n", terminalText(fmtTime(o["updatedAt"])))
 	}
 	return nil
 }
@@ -538,32 +566,41 @@ func (a *App) cmdAudit() error {
 	}
 	wg.Wait()
 	sort.Slice(results, func(i, j int) bool { return str(results[i], "name") < str(results[j], "name") })
-	groups := map[string][]map[string]any{"public": {}, "enterprise": {}, "private": {}}
+	groups := map[string][]map[string]any{"public": {}, "enterprise": {}, "private": {}, "unknown": {}}
 	for _, r := range results {
 		mode := str(r, "shareMode")
 		switch {
 		case mode == "readonly" || mode == "commentable" || mode == "editable":
 			groups["public"] = append(groups["public"], r)
-		case strings.HasPrefix(mode, "enterprise"):
+		case mode == "enterprise_readonly" || mode == "enterprise_commentable" || mode == "enterprise_editable":
 			groups["enterprise"] = append(groups["enterprise"], r)
-		default:
+		case mode == "private":
 			groups["private"] = append(groups["private"], r)
+		default:
+			groups["unknown"] = append(groups["unknown"], r)
 		}
 	}
 	truncated := limit > 0 && len(files) >= limit
-	o := map[string]any{"target": a.Pos[0], "count": len(results), "limit": limit, "truncated": truncated, "groups": groups, "results": results}
+	o := map[string]any{"target": a.Pos[0], "count": len(results), "limit": limit, "truncated": truncated, "groups": groups, "results": results, "complete": !truncated && len(groups["unknown"]) == 0}
+	var incomplete error
+	if len(groups["unknown"]) > 0 || truncated {
+		incomplete = &commandError{Message: fmt.Sprintf("权限巡检不完整：未知 %d 项，截断=%t；不能将未核实权限视为私有", len(groups["unknown"]), truncated), Result: o, NoReplay: true}
+	}
 	if a.JSON {
+		if incomplete != nil {
+			return incomplete
+		}
 		return a.printJSON(o)
 	}
 	fmt.Printf("权限巡检：%d 个文件\n", len(results))
 	if truncated {
 		fmt.Printf("注意：已达到 --limit %d，结果可能被截断；需要完整巡检请调大 --limit。\n", limit)
 	}
-	fmt.Printf("  公开链接：%d   企业内：%d   私有：%d\n\n", len(groups["public"]), len(groups["enterprise"]), len(groups["private"]))
+	fmt.Printf("  公开链接：%d   企业内：%d   私有：%d   未知：%d\n\n", len(groups["public"]), len(groups["enterprise"]), len(groups["private"]), len(groups["unknown"]))
 	if len(groups["public"]) > 0 {
 		fmt.Println("公开可访问（建议收回或确认）：")
 		for _, f := range groups["public"] {
-			fmt.Printf("  ! %s  [%s]  %s\n", str(f, "name"), str(f, "shareMode"), str(f, "url"))
+			fmt.Printf("  ! %s  [%s]  %s\n", terminalText(str(f, "name")), terminalText(str(f, "shareMode")), terminalText(str(f, "url")))
 		}
 		fmt.Println()
 	}
@@ -574,16 +611,16 @@ func (a *App) cmdAudit() error {
 		if mode == "readonly" || mode == "commentable" || mode == "editable" {
 			mark = "!"
 		}
-		fmt.Printf("  %s %s  [%s]\n", mark, str(f, "name"), mode)
+		fmt.Printf("  %s %s  [%s]\n", mark, terminalText(str(f, "name")), terminalText(mode))
 	}
 	if len(groups["public"]) > 0 {
 		links := []string{}
 		for _, f := range groups["public"] {
 			links = append(links, `"`+str(f, "url")+`"`)
 		}
-		fmt.Printf("\n权限变更禁止由 CLI 执行，请打开石墨网页逐项确认并收回：%s\n", strings.Join(links, " "))
+		fmt.Printf("\n权限变更禁止由 CLI 执行，请打开石墨网页逐项确认并收回：%s\n", terminalText(strings.Join(links, " ")))
 	}
-	return nil
+	return incomplete
 }
 
 func (a *App) resolveTarget(spec string) (string, error) {
@@ -683,7 +720,7 @@ func fileRow(f map[string]any, i int) string {
 	if str(f, "shareMode") != "" {
 		extra += "  权限=" + str(f, "shareMode")
 	}
-	return fmt.Sprintf("%2d. [%s] %s%s\n    %s\n    guid=%s%s", i+1, badge, str(f, "name"), path, str(f, "url"), str(f, "guid"), extra)
+	return fmt.Sprintf("%2d. [%s] %s%s\n    %s\n    guid=%s%s", i+1, terminalText(badge), terminalText(str(f, "name")), terminalText(path), terminalText(str(f, "url")), terminalText(str(f, "guid")), terminalText(extra))
 }
 
 func joinAncestors(arr []any) string {

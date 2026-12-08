@@ -2,12 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 )
 
-const version = "0.9.13"
+const version = "0.9.27"
 
 func main() {
 	app := newApp(os.Args[1:])
@@ -25,17 +26,38 @@ type App struct {
 	Pos          []string
 	Flags        map[string]string
 	Bool         map[string]bool
+	parseErr     error
 }
 
 func newApp(args []string) *App {
 	a := &App{Flags: map[string]string{}, Bool: map[string]bool{}}
-	if len(args) == 0 {
-		a.Cmd = "help"
-	} else {
-		a.Cmd = args[0]
+	a.Cmd = "help"
+	// Help is a side-effect-free request, even after a command or a missing
+	// option value. An explicit -- terminates options and permits literal text.
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == "--help" || arg == "-h" {
+			return a
+		}
 	}
-	for i := 1; i < len(args); i++ {
+	commandSeen := false
+	literal := false
+	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if literal {
+			if !commandSeen {
+				a.Cmd, commandSeen = arg, true
+			} else {
+				a.Pos = append(a.Pos, arg)
+			}
+			continue
+		}
+		if arg == "--" {
+			literal = true
+			continue
+		}
 		if arg == "--json" {
 			a.JSON = true
 			continue
@@ -44,22 +66,33 @@ func newApp(args []string) *App {
 			a.Relogin = true
 			continue
 		}
-		if arg == "--default" || arg == "--no-verify" || arg == "--no-browser" || arg == "--verify" {
+		if !commandSeen {
+			a.Cmd, commandSeen = arg, true
+			continue
+		}
+		if isBooleanOption(arg) {
 			a.Bool[arg] = true
 			continue
 		}
 		if strings.HasPrefix(arg, "--") {
 			name := arg
 			val := ""
+			hasEquals := strings.Contains(arg, "=")
 			if idx := strings.Index(arg, "="); idx >= 0 {
 				name, val = arg[:idx], arg[idx+1:]
 			}
-			if val == "" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
+			if !hasEquals && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
 				val = args[i+1]
 				i++
 			}
+			if !hasEquals && val == "" && a.parseErr == nil {
+				a.parseErr = usageError("参数 %s 缺少值", name)
+			}
 			a.Flags[name] = val
 			continue
+		}
+		if invalidShortOption(arg) && a.parseErr == nil {
+			a.parseErr = usageError("未知参数 %s；运行 shimo-net --help 查看用法", arg)
 		}
 		a.Pos = append(a.Pos, arg)
 	}
@@ -76,6 +109,9 @@ func (a *App) has(name string) bool {
 }
 
 func (a *App) Run() error {
+	if err := a.validateOptions(); err != nil {
+		return err
+	}
 	switch a.Cmd {
 	case "help", "--help", "-h":
 		fmt.Print(helpText())
@@ -91,12 +127,14 @@ func (a *App) Run() error {
 	}
 	fn, ok := dispatch(a)[a.Cmd]
 	if !ok {
-		fmt.Fprint(os.Stderr, helpText())
-		os.Exit(2)
+		return &commandError{Message: fmt.Sprintf("未知命令 %q；运行 shimo-net --help 查看用法", a.Cmd), ExitCode: 2}
 	}
 	err := fn()
-	if err != nil && a.Relogin && isAuthError(err) {
-		if loginErr := a.cmdLogin(); loginErr != nil {
+	// Phase3 may fail during readback/export after a mutation was accepted.
+	// Replaying the whole command can duplicate appends or delete another row.
+	if a.canRelogin(err) {
+		login := newApp([]string{"login", "--new", "--origin", a.Origin})
+		if loginErr := login.cmdLogin(); loginErr != nil {
 			return loginErr
 		}
 		return fn()
@@ -113,8 +151,9 @@ func dispatch(a *App) map[string]func() error {
 		"upload": a.cmdUpload, "import": a.cmdImport, "new": a.cmdNew, "rename": a.cmdRename,
 		"share": a.cmdShare, "audit": a.cmdAudit, "delete": a.cmdDelete, "trash": a.cmdTrash,
 		"restore": a.cmdRestore, "purge": a.cmdPurge, "read": a.cmdRead, "pull": a.cmdPull,
-		"get": a.cmdGet, "fav": a.cmdFav, "open": a.cmdOpen, "phase2": a.cmdPhase2, "subscriptions": a.cmdSubscriptions,
-		"mkdir": a.cmdMkdir, "session": a.cmdSession,
+		"get": a.cmdGet, "fav": a.cmdFav, "open": a.cmdOpen, "editor": a.cmdPhase2, "phase2": a.cmdPhase2, "subscriptions": a.cmdSubscriptions,
+		"phase3": a.cmdPhase3,
+		"mkdir":  a.cmdMkdir, "session": a.cmdSession,
 	}
 }
 
@@ -126,12 +165,44 @@ func (a *App) printJSON(v any) error {
 }
 
 func (a *App) fail(err error) {
-	if a.JSON {
-		_ = json.NewEncoder(os.Stderr).Encode(map[string]any{"ok": false, "error": err.Error()})
-	} else {
-		fmt.Fprintln(os.Stderr, "错误："+err.Error())
+	os.Exit(a.writeFailure(err))
+}
+
+func (a *App) writeFailure(err error) int {
+	code := 1
+	result := map[string]any{}
+	var detail *commandError
+	if errors.As(err, &detail) {
+		for k, v := range detail.Result {
+			result[k] = v
+		}
+		if detail.ExitCode > 0 {
+			code = detail.ExitCode
+		}
 	}
-	os.Exit(1)
+	result["ok"], result["error"] = false, err.Error()
+	if a.JSON {
+		_ = json.NewEncoder(os.Stderr).Encode(result)
+	} else {
+		fmt.Fprintln(os.Stderr, "错误："+terminalText(err.Error()))
+	}
+	return code
+}
+
+func (a *App) canRelogin(err error) bool {
+	var detail *commandError
+	if err == nil || !a.Relogin || explicitNoBrowser(a) || !isAuthError(err) || (errors.As(err, &detail) && detail.NoReplay) {
+		return false
+	}
+	// Only read-only commands may restart after an explicitly requested fresh
+	// login. Never automatically repeat a mutation, even outside phase3.
+	switch a.Cmd {
+	case "whoami", "doctor", "search", "spaces", "ls", "info", "audit", "trash", "read", "get", "pull", "subscriptions":
+		return true
+	case "editor", "phase2":
+		return a.opt("--action") == "sheet-values" || a.opt("--action") == "mentions-list" || a.opt("--action") == "comments-list"
+	}
+	return false
 }
 
 func isAuthError(err error) bool {

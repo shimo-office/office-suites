@@ -20,7 +20,7 @@ if (Get-Command go -ErrorAction SilentlyContinue) {
     try {
         Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
     } catch {
-        Write-Error "下载失败。请安装 Go 1.22+ 后重试，或手动从 release 页面下载：$url"
+        Write-Error "下载失败。请安装 Go 1.26.11+ 后重试，或手动从 release 页面下载：$url"
         exit 1
     }
 }
@@ -36,11 +36,11 @@ if ($userPath -notlike "*$destDir*") {
 $skillRoot = Join-Path $env:USERPROFILE ".dsh\skills\shimo-net-cli"
 if (Test-Path (Join-Path $env:USERPROFILE ".dsh")) {
     New-Item -ItemType Directory -Force -Path $skillRoot | Out-Null
-    Copy-Item (Join-Path $repoRoot "cli\SKILL.md") (Join-Path $skillRoot "SKILL.md") -Force
+    Copy-Item (Join-Path $repoRoot "docs\agent\SKILL.md") (Join-Path $skillRoot "SKILL.md") -Force
     Write-Host "技能：$skillRoot"
 }
 
 Write-Host ""
 Write-Host "== 完成 =="
-& $dest doctor
+& $dest version
 Write-Host "首次使用：shimo-net init; shimo-net login"
