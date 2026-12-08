@@ -12,7 +12,7 @@ func usageError(format string, args ...any) error {
 
 func isBooleanOption(name string) bool {
 	switch name {
-	case "--default", "--no-verify", "--no-browser", "--verify", "--new", "--login", "--no-save":
+	case "--check", "--default", "--no-verify", "--no-browser", "--verify", "--new", "--login", "--no-save", "--once", "--keep-open", "--close":
 		return true
 	}
 	return false
@@ -22,17 +22,18 @@ func isBooleanOption(name string) bool {
 // option must fail before the dispatcher can perform a mutation.
 func (a *App) validateOptions() error {
 	options := map[string]string{
-		"init": "--origin --login", "login": "--origin --new",
-		"config": "--origin", "session": "--no-save",
+		"update": "--check", "init": "--origin --login", "login": "--origin --new",
+		"config": "--origin", "session": "--no-save --no-verify --interval --source --expected-revision --once --out",
 		"search": "--limit", "spaces": "--limit", "ls": "--limit --since",
 		"upload": "--to", "import": "--to --title --share",
 		"new": "--type --to", "mkdir": "--to", "audit": "--limit",
 		"read": "--max-chars", "get": "--format --out", "pull": "--out --since --limit",
 		"fav": "--note", "open": "--default",
 		"subscriptions": "--limit --depth --open --default",
-		"editor":        "--action --payload --screenshot --verify --no-verify --no-browser",
-		"phase2":        "--action --payload --screenshot --verify --no-verify --no-browser",
-		"phase3":        "--action --payload --read-range --out --kind --table --confirm-text --no-browser --verify",
+		"editor":        "--action --payload --out --screenshot --verify --no-verify --no-browser --keep-open --close",
+		"phase2":        "--action --payload --out --screenshot --verify --no-verify --no-browser --keep-open --close",
+		"phase3":        "--action --payload --read-range --out --kind --table --records-limit --confirm-text --no-browser --verify",
+		"schema":        "--action",
 	}
 	allowed := " " + options[a.Cmd] + " --no-browser "
 	for name := range a.Flags {

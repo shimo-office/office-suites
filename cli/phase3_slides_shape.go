@@ -260,11 +260,19 @@ func verifyPhase3SlideShapeArtifacts(before, after string, ids, next []string, s
 	if s.Shape == nil || !reflect.DeepEqual(ids, next) {
 		return fmt.Errorf("形状格式不得改变页面列表")
 	}
-	b, e := readPhase3SlideArtifactFiltered(before, ids, phase3SlideShapeFilter(ids, s, false))
+	bf, e := phase3SlideEditedDefaultsFilter(before, ids, s, phase3SlideShapeFilter(ids, s, false))
 	if e != nil {
 		return e
 	}
-	a, e := readPhase3SlideArtifactFiltered(after, next, phase3SlideShapeFilter(next, s, true))
+	af, e := phase3SlideEditedDefaultsFilter(after, next, s, phase3SlideShapeFilter(next, s, true))
+	if e != nil {
+		return e
+	}
+	b, e := readPhase3SlideArtifactFiltered(before, ids, bf)
+	if e != nil {
+		return e
+	}
+	a, e := readPhase3SlideArtifactFiltered(after, next, af)
 	if e != nil {
 		return e
 	}
@@ -282,13 +290,16 @@ func phase3PrepareSlideShape(filename string, ids []string, s *phase3SlidesSpec)
 		return e
 	}
 	defer z.Close()
-	root, e := artifactPart(entries, "ppt/presentation.xml", artifactSlideNS, "presentation")
-	if e != nil {
-		return e
-	}
-	width, e := phase3ShapeInteger(phase3SlideChild(root, artifactSlideNS, "sldSz"), "cx")
-	if e != nil {
-		return e
+	var width int64
+	if s.Shape.HorizontalCenter {
+		root, err := artifactPart(entries, "ppt/presentation.xml", artifactSlideNS, "presentation")
+		if err != nil {
+			return err
+		}
+		width, e = phase3ShapeInteger(phase3SlideChild(root, artifactSlideNS, "sldSz"), "cx")
+		if e != nil {
+			return e
+		}
 	}
 	found := false
 	_, e = readPhase3SlideArtifactFiltered(filename, ids, func(i int, n *artifactNode) (*artifactNode, error) {
@@ -313,8 +324,10 @@ func phase3PrepareSlideShape(filename string, ids []string, s *phase3SlidesSpec)
 		}
 		sp := phase3SlideChild(shape, artifactSlideNS, "spPr")
 		xf := phase3SlideChild(sp, artifactDrawingNS, "xfrm")
-		if xf == nil {
-			return nil, fmt.Errorf("需要显式几何，不能猜测母版继承值")
+		// Color and stacking do not use geometry. Placeholders can inherit their
+		// transform while those independent properties are edited and verified.
+		if xf == nil && (s.Shape.Rotation != nil || s.Shape.HorizontalCenter) {
+			return nil, fmt.Errorf("旋转或水平居中需要显式几何，不能猜测母版继承值；仅修改填充、边框颜色或层级无需几何")
 		}
 		if s.Shape.Rotation != nil {
 			r := int64(0)

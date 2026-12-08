@@ -43,7 +43,9 @@ func phase3PlaceholderTarget(n *artifactNode, s phase3SlidePlaceholderSpec, veri
 		return nil, fmt.Errorf("目标并非真实占位符")
 	}
 	switch ph.attr("type") {
-	case "title", "ctrTitle", "body", "subTitle":
+	case "title", "ctrTitle", "body", "subTitle", "obj", "":
+		// CT_Placeholder defaults type to obj. Content placeholders with a
+		// text body are editable just like explicitly typed body placeholders.
 	default:
 		return nil, fmt.Errorf("仅填充标题或正文占位符，不处理图片/日期/页码占位符")
 	}
@@ -109,11 +111,19 @@ func verifyPhase3SlidePlaceholderArtifacts(before, after string, ids, next []str
 	if s.Placeholder == nil || !reflect.DeepEqual(ids, next) {
 		return fmt.Errorf("占位符填充不得改变页面列表")
 	}
-	b, e := readPhase3SlideArtifactFiltered(before, ids, phase3PlaceholderFilter(ids, s, false))
+	bf, e := phase3SlideEditedDefaultsFilter(before, ids, s, phase3PlaceholderFilter(ids, s, false))
 	if e != nil {
 		return e
 	}
-	a, e := readPhase3SlideArtifactFiltered(after, next, phase3PlaceholderFilter(next, s, true))
+	af, e := phase3SlideEditedDefaultsFilter(after, next, s, phase3PlaceholderFilter(next, s, true))
+	if e != nil {
+		return e
+	}
+	b, e := readPhase3SlideArtifactFiltered(before, ids, bf)
+	if e != nil {
+		return e
+	}
+	a, e := readPhase3SlideArtifactFiltered(after, next, af)
 	if e != nil {
 		return e
 	}

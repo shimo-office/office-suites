@@ -4,7 +4,7 @@
 
 Use this page to look up commands, arguments, and output. For setup and account changes, see [Installation](install.md). For natural-language requests, see [Scenarios](scenarios.md).
 
-This reference describes source version 0.9.19. Run `shimo-net schema --json` to check the actions available in your installed version. The public editor command is `editor`; `phase2` remains a compatibility alias with the same implementation and arguments.
+This reference follows the repository source and may include commands not yet released. Run `shimo-net schema --json` to check the commands and actions available in your installed version. The public editor command is `editor`; `phase2` remains a compatibility alias with the same implementation and arguments.
 
 [Configuration](#configuration-and-diagnostics) · [Files](#files-and-folders) · [Aliases](#location-aliases) · [Editor](#editor-api-and-page-actions) · [Browser](#opening-a-page) · [Advanced editing](#advanced-editing) · [Errors](#json-exit-codes-and-recovery)
 
@@ -36,8 +36,33 @@ shimo-net <command> [arguments] [--option value] [--json]
 | `whoami` | Queries the actual signed-in account. |
 | `doctor` | Checks runtime, browser, origin, and account; exits nonzero on failure. |
 | `schema` | Returns commands, file types, action categories, scenarios, and capability counts. |
+| `update [--check] [--json]` | Updates the current installation; `--check` only checks. npm updates the whole package; native installs validate a GitHub Release before replacing the executable. No downgrade or login/config changes. Older versions need one upgrade using the [installation guide](install.md). |
 | `version` | Shows the local binary version; supports `--json`. |
 | `help` / `--help` / `-h` | Shows help. |
+
+### Update the CLI
+
+```bash
+shimo-net update --check --json  # Query releases without installing
+shimo-net update --json          # Update the current installation
+shimo-net version --json         # Verify the installed version
+```
+
+`update` accepts no positional arguments or version selector. To pin a version, use [npm version management](npm.md#update-or-pin-a-version) or a specific Release executable. npm installations query the official npm registry; native installations query this repository’s latest stable GitHub Release. Equal or newer installed versions exit successfully without installing. Neither checking nor updating requires a Shimo account.
+
+With `--json`, success writes one JSON object to stdout. Failures write error JSON to stderr and exit nonzero.
+
+| Field | Meaning |
+|---|---|
+| `ok`, `source` | Success flag; the source is `npm` or `github`. |
+| `currentVersion`, `latestVersion` | Version at the start of this operation and latest version found. |
+| `updateAvailable` | Whether the latest version was newer when checked; may remain `true` after a successful update. |
+| `updated`, `checkOnly` | Whether this run completed an update and whether it only checked. `--check` always returns `updated: false`. |
+| `path` | npm package directory, or the resolved native executable path. |
+| `scope` | npm only: `global` or `project`. |
+| `backupPath` | Native updates only, when needed: an old executable that Windows could not yet delete. It can be removed after this process exits. |
+
+Native updates validate download size, SHA-256, and the new executable’s version before replacing the old file. Download or validation failures preserve the old executable. npm follows its own installation behavior; ambiguous installation scopes are refused and require the original installation command. See [Installation](install.md) and the [npm guide](npm.md) for limits and upgrading an older CLI.
 
 ## Files and folders
 
@@ -56,7 +81,7 @@ shimo-net <command> [arguments] [--option value] [--json]
 | `trash` | Lists the recycle bin. |
 | `restore <guid>` | Restores an item from the recycle bin. |
 | `audit <folder> [--limit 200]` | Reads permissions without changing them. Unknown permissions are reported separately; unknown or truncated results cause a nonzero exit. |
-| `read <url> [--max-chars 12000]` | Extracts text from the actual export. May fall back from Markdown to DOCX; rejects PDF text parsing and recommends `get`. Long output is truncated. |
+| `read <url> [--max-chars 12000]` | Extracts text from the actual export. May fall back from Markdown to DOCX; rejects PDF text parsing and recommends `get`. Long output is truncated. Spreadsheet headings use the workbook sheet name, so they can be reused directly as a `range` prefix in `sheet-values` / `sheet-update`. |
 | `get <url> [--out directory]` | Downloads attachments unchanged or exports online files. May fall back to PDF; inspect `exportType` and the actual extension. Defaults to `./shimo-pull`; adds a number to avoid overwriting existing files. `--format csv` is unsupported. |
 | `pull <folder> [--out directory] [--since 7d] [--limit N]` | Downloads the current level only, with no recursive traversal. Defaults to `./shimo-pull` and no item limit. Subfolders are recorded as skipped; name conflicts get numbered. Checks downloaded sizes and returns nonzero if any item fails, preserving successful downloads and per-item errors. |
 | `subscriptions [--limit 200] [--depth 3] [--open index-or-guid] [--default]` | Scans accessible files and sorts discovered subscriptions by update time. `limit` caps files scanned, not results returned. List first, then select. `--open` launches a local browser under the [browser rules](scenarios.md#browser-selection). |
@@ -114,8 +139,12 @@ Use the actual worksheet name in place of `Sheet1`.
 | `sheet-delete` | Same structure as `sheet-insert` | Deletes rows, not columns or worksheets. Confirm the target and affected range first. |
 | `sheet-format` | `{"range":"Sheet1!A1:C1","attrs":{"background":"#D32F2F","color":"#FFFFFF","bold":true}}` | Sets supported cell attributes through the API. Multiple attributes are submitted separately, not atomically. |
 | `sheet-merge` | `{"sheetName":"Sheet1","cell":"A1","rowspan":1,"colspan":3}` | Merges the specified cells. Verify both exported structure and the page. |
-| `mentions-list` | Uses the target file's default action context | Reads through same-origin fetch in a temporary local browser; rejected when browser use is disabled. |
-| `comments-list` | Uses the target file's default action context | Same browser requirement as mentions. Reading comments does not add or reply to them. |
+| `mentions-list` | Uses the target file's default action context | Reads the page signature and list over HTTP without launching a browser. For `/docs/`, returns `document URL#atGuid`. |
+| `comments-list` | Uses the target file's default action context | Reads over HTTP without launching a browser. For `/docs/`, returns `document URL#selectionGuid`, deduplicated by location. |
+
+`mentions-list/comments-list` require an existing login and never automatically launch a browser to obtain one; explicit `--relogin` retains the global login behavior. `--verify` and `--keep-open` do not launch a browser for these reads. Text output shows counts and unique links, with explicit empty-list and missing-location messages. `--json` preserves the original `result.ok` and `result.value`, adding `links`, `count`, and `unlocatedCount`. `verified:true` / `verifyWith:"http"` confirms the API read only, not browser navigation.
+
+Deep links are generated only for `/docs/`: mentions use `#atGuid` (not `?mentionAt=`); comments use `#selectionGuid` (already prefixed with `comment-`, not `commentGuid`). Other suites or missing valid location fields produce an explanation and the document URL instead of guessed anchors. Open the link in a new tab or reload so the editor runs its initial navigation.
 
 Ranges use `Worksheet!A1:C5`. Alternatively, provide `sheetName` together with a range lacking the worksheet prefix. The CLI combines them.
 
@@ -123,7 +152,7 @@ Ranges use `Worksheet!A1:C5`. Alternatively, provide `sheetName` together with a
 
 Spreadsheet API writes do not launch local Chrome by default; they return `verified:false` and a page-verification reminder. Complete verification requires **readback → XLSX export inspection → a real page screenshot**. HTTP 2xx, `applied`, or a values response alone is insufficient.
 
-Use `--verify` for CLI screenshots after selecting an approved browser route. `--no-verify` disables screenshot verification only. `--no-browser` or `SHIMO_NET_NO_BROWSER=1` prevents this entry point from launching a browser, so `mentions-list` and `comments-list` are rejected. Follow the [browser selection rules](scenarios.md#browser-selection).
+Use `--verify` for CLI screenshots after selecting an approved browser route. `--no-verify` disables screenshot verification only. `--no-browser` or `SHIMO_NET_NO_BROWSER=1` prevents this entry point from launching a browser; `mentions-list` and `comments-list` support this option. Follow the [browser selection rules](scenarios.md#browser-selection).
 
 ### Page actions
 
@@ -151,7 +180,7 @@ The `phase3` entry point provides fixed actions for Word-style documents, presen
 
 Detailed references are currently in Chinese: [Overview](../phase3-commands.md) · [Documents](../phase3-document-commands.md) · [Presentations](../phase3-slide-commands.md) · [Forms](../phase3-form-commands.md).
 
-Spreadsheet actions `sheet-update/append/insert/delete/format/merge` through this entry point require `--read-range`. `--out` stores evidence for each run. `phase3 artifact <local-file>` checks package structure only and reports `actionVerified:false`; it does not prove an online write. See the [acceptance record (Chinese)](../phase3-acceptance.md) for limits and deferred capabilities.
+Spreadsheet actions `sheet-update/append/insert/delete/format/merge` through this entry point require `--read-range`. `--out` keeps evidence for each run. Without it, ordinary successful actions remove temporary evidence after verification; failed evidence has age and size limits. PDF and form-response exports remain user deliverables. See the [temporary-file policy (Chinese)](../phase3-commands.md). `phase3 artifact <local-file>` checks package structure only and reports `actionVerified:false`; it does not prove an online write. See the [acceptance record (Chinese)](../phase3-acceptance.md) for limits and deferred capabilities.
 
 ## Actions reserved for the user
 

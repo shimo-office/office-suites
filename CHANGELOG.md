@@ -386,3 +386,282 @@
 - `examples_zh` / `examples_en` 调整为 2 条离线可完成（环境自检、CSV 转写入计划）+ 1 条需登录（搜索文件）；原来 3 条里有 2 条必须有账号，评测按示例出题时任务完成度必然为零。
 - 需要账号的示例写清「登录后」前提，写入计划示例写明「课表 CSV 我随后贴给你」，不再依赖评测输入里不存在的附件或链接。
 
+## 0.9.28 — 2026-11-25
+
+同一系统用户的 CLI 与石墨办公共用一份 net 会话；原有单机行为、命令集与输出格式保持不变。
+
+### 共享会话
+
+- 新增共享会话存储 `<状态目录>/sessions/<sha256(canonicalOrigin)>.json`（`0600`），字段含 `authState`、账号、带 Domain/Path/Expires 的 cookie、`revision`；文件锁串行化读改写，写入按 `revision` 做乐观锁。
+- 鉴权顺序改为 `SHIMO_NET_COOKIE` > 共享会话 > 钥匙串/`credentials.json`。共享记录不存在时行为与 0.9.27 完全一致；记录为 `signedOut` 时直接拒绝，不静默回退旧凭据。
+- `login`、`session harvest` 成功后把会话镜像到共享存储；`logout` 先写退出标记再清本地凭据。
+- 响应里的 `Set-Cookie` 合并回共享会话（`source: renew`），续期对其他 CLI 可见。
+
+### 新增子命令
+
+- `session import [--no-verify] [--source NAME] [--expected-revision N]`：从 stdin 读 cookie 头或 `{"cookie":"..."}`，默认用 `/users/me` 校验，缺 `sid` 拒绝写入。
+- `session watch [--interval 1s] [--once]`：revision 变化时输出一行元数据快照，不含 cookie 值。每轮只 stat 会话文件（约 3.4 µs），时间戳与大小未变不读取内容；每 30 轮兜底全量读一次，避免粗精度文件系统漏检。
+- `session logout`：只写共享退出标记；`logout` 仍然清理本地凭据。
+- `session status --json` 增加 `shared`、`authState`、`account`、`revision`、`cookieNames`、`store` 等字段。
+- 新增 `SHIMO_NET_SESSION_DIR` 覆盖共享会话目录。
+
+### 兼容
+
+- 不读共享会话的旧版本不受影响；新版本在没有共享记录时同样按旧逻辑工作。
+- 共享会话只保存请求所需 cookie，不保存浏览器 Local/Session Storage。
+
+## 0.9.29 — 2026-11-25
+
+修复共享会话在退出可靠性、并发优先级与 Cookie 属性上的三个问题。0.9.28 的接入文档在这三点上表述过强，以本版行为为准。
+
+### 退出可靠性
+
+- `logout` 不再忽略共享退出标记的写入结果：写入失败时返回错误，明确「本机凭据已清除，但共享退出未写入」，避免本机已退出而其他 Agent 继续使用旧会话。
+- `login` 与 `session harvest` 镜像共享会话失败时输出提示，不再静默降级。
+
+### 并发与退出优先级
+
+- 共享记录为 `signedOut` 时，不带 `--expected-revision` 的 `session import` 被拒绝，防止旧会话把已完成的退出改回 `signedIn`。
+- 带当前 revision 的导入视为一次明确的新登录，允许覆盖；`Set-Cookie` 续期合并仍不允许复活已退出的记录。
+
+### Cookie 属性
+
+- `session import` 支持 `{"cookies":[{...}]}` 输入，保留 Domain / Path / Secure / HttpOnly / SameSite / Expires；原有 `{"cookie":"..."}` 与纯 cookie 头仍然兼容。
+
+## 0.9.30 — 2026-11-25
+
+修复共享会话在 cookie 发送范围与写入前提上的两个问题。0.9.29 及更早版本会把整份 cookie 记录发给任意路径。
+
+### Cookie 发送范围
+
+- 共享会话的 cookie 改按实际请求地址筛选：Domain、Path 前缀（RFC 6265）、Secure（只发 https）、Expires。此前只检查 Domain 和过期时间，`Path=/admin` 的 cookie 会被发到 `/api/v1`，私有部署走 http 时 Secure cookie 也会明文发出。
+- 记录存在但没有适用 cookie 时直接报错，不回退钥匙串或 `credentials.json`——那可能是另一个账号的旧凭据。
+- `session import` 的默认校验也按 `/users/me` 的真实地址计算，属性不适用在导入时就失败。
+
+### 写入前提
+
+- 已有 `signedIn` 记录时，不带 `--expected-revision` 的 `session import` 只允许同一 `sid` 的属性刷新；`sid` 不同视为切号，必须带当前 revision。此前可以直接覆盖，并发切号会互相盖掉。
+- `login` / `session harvest` 在开始前记下 revision，成功后以它为前提写入。登录期间有人退出或切号，这次镜像会冲突并提示，不会把对方的状态盖掉。
+- 首次写入也带版本前提（revision 0），两个进程同时初始化时后一个会撞版本而不是覆盖。
+- `Set-Cookie` 续期合并遇冲突会重读重试一次；仍冲突则放弃本次合并，不影响请求本身。
+
+## 0.9.31 — 2026-11-25
+
+修复浏览器调试链路失败时的可诊断性。行为不变，只改失败路径的结论与退出时机。
+
+### 失败原因可见
+
+- `login`、`session harvest` 与 Phase 3 编辑器启动时，Chrome 的 stdout/stderr 落到 0600 临时文件（退出即删）。此前直接丢弃，用户只能看到 `EOF`。
+- CDP 失败时读日志判别原因：子进程沙箱无法初始化（`sandbox initialization failed`、GPU 进程退出并带崩浏览器）会给出「受限终端 / `SHIMO_NET_NO_SANDBOX=1`」的可执行结论；渲染进程崩溃会带上日志关键行。识别不出的错误原样返回，不改写。
+- `login` 轮询期间连续 6 次 CDP 失败即带原因退出。此前浏览器已经退出，命令仍会白等满 10 分钟。
+
+### 兼容性
+
+- 命令、参数、退出码、成功路径输出均未改动；`SHIMO_NET_NO_SANDBOX=1` 仍是显式开关，不默认降级浏览器沙箱。
+
+## 0.9.32 — 2026-11-25
+
+轻文档 `/docs/` 的编辑动作补齐。此前只支持新建、导入、读取、改名、删除；字符格式、段落格式、查找替换、表格、图片只能人工在页面上点。轻文档没有对外编辑器 SDK（`window._sdk` 为 `undefined`），这五个动作走真实页面的菜单与粘贴通道，命令名与文稿的 `document-*` 分开为 `doc-*`。
+
+### 新增动作
+
+- `phase3 <轻文档> --action doc-format`：加粗、斜体、下划线、删除线、字号、字体、字色、高亮。按段落序号 + 文本 + 字符区间定位，改前改后各取一次 `hk-font-*` 标记值，刷新页面后复验；中文字体名走别名表（宋体 → `simsun`）。
+- `phase3 <轻文档> --action doc-paragraph`：标题级别（0–6 / title / subtitle）、对齐、列表、缩进、行距。行距在 DOM 上是换算值（选 1.5 倍落成 `line-height: 2.5`），因此只核对「发生变化 + 刷新后保持一致」，不拿数值直接比。
+- `phase3 <轻文档> --action doc-replace`：页面查找替换面板，真实点击按钮、原生 setter 填输入框。结果以替换前后导出全文的纯文本命中计数为证（`beforeOccurrences` / `afterOccurrences`），导出带强调标记会切断关键字，计数前去标记。
+- `phase3 <轻文档> --action doc-table`：按 `rows`/`cells` 生成表格 HTML，走页面粘贴通道插入。以单元格 `data-cell-guid` 集合做差判定新增表格，核对行数与单元格文本，刷新后复验。
+- `phase3 <轻文档> --action doc-image`：本地图片转 base64 后走粘贴通道插入，支持 png/jpg/jpeg/gif/webp，上限 4 MB。以行内图片节点计数判定，刷新后复验，并要求导出物含 `data:image/`。
+
+### 页面通道
+
+- 就绪判定、协作名单门禁、段落定位、标记断言、语义控件定位、真实点击与按键、刷新复验集中在 `cli/phase3_lightdoc.go`。
+- 鼠标点击必须带 `buttons`，否则页面不认；浮层选项先单独取坐标再点，一步内取坐标会点到相邻项。
+- 刷新用 `Page.navigate` 而非 `Page.reload`：后者替换 target，后续 CDP 调用直接 `i/o timeout`。
+
+### 证据
+
+每个动作在请求目录留 `request.json`、`before.png`、`submission.json`、`marks.json`、`marks-reloaded.json`、`reload.png`、`result.json`；失败额外留 `failure.json`。`verified` 只在刷新后复验通过时为 `true`。
+
+### 边界
+
+- 单元格合并、拆分、列宽，图片裁剪与环绕方式，整篇重排与页面宽度仍是人工页面操作。
+- 场景 20（评论与提及）、21（预览与打印）未命令化，仍是页面操作。
+
+## 0.9.33 — 2026-11-25
+
+轻文档补全文样式：场景 22 的「全文标题与样式」里，样式部分现在可以直接下发。入口是 `doc-format` 加 `scope":"all"`，不带段落参数。
+
+### 全文样式
+
+- `phase3 <轻文档> --action doc-format --payload '{"scope":"all","attrs":{...}}'`：字体、字号、颜色、高亮、粗体、斜体、下划线、删除线作用于整篇正文。
+- 分两类下发，因为页面行为不同：设值类（字体/字号/颜色/高亮）值是绝对的，整篇全选一次下发即可；勾选类（粗/斜/下划线/删除线）必须逐段选中再切换。整篇全选时标题也落在选区里，而标题的粗体来自级别样式，工具栏看到混合态，一次点击会把「取消加粗」执行成「继续加粗」。
+- 标题段落不参与行内标记（H1–H6 的文字样式由级别决定，页面不接受行内字号/字体）。断言按「可承载行内标记的正文段落」计数并要求 100% 覆盖，标题的文本、数量单独写进 `marks.json` 的 `headingSkipped`/`headingSamples`，不做隐藏。
+
+### 边界收窄
+
+- `color`/`highlight` 不再接受 `NONE`。轻文档色板只有具体色值，没有「无」格，之前声明清除却改不动，属于假成功；现在直接拒绝并说明清除需人工在页面上操作。
+- `verticalAlign`（上下标）在轻文档上没有工具栏入口，之前是收下参数、启动浏览器、点一圈再报错；现在参数层直接拒绝并指向文稿的 `document-format`。
+- 全文改写中途某段失败即停，结果里写明停在第几段、已完成几段。前几段已经改过，因此不能当成整体失败重放。
+
+### 验收
+
+在实测文档上跑通：`{"scope":"all","attrs":{"bold":true,"fontSize":20,"color":"#BE1A1D","fontFamily":"黑体"}}` 四项覆盖 3/3 正文段落、标题 3 段单列，刷新后一致（`verified: true`）；`{"bold":false}` 清除同样 3/3。区间模式回归通过。
+
+### 测试
+
+轻文档页面动作此前只有参数校验用例，新增代码把整体语句覆盖率拉到 77%，低于 CI 的 80% 门槛，0.9.33 的发布流水线因此停在 verify 阶段。
+
+补了两套离线测试，不依赖登录态与浏览器窗口：
+
+- 假 CDP 端点（`net.Pipe` 承载 `WSConn`）驱动定位、标记断言、控件点击与按键、段落形态读取、表格与图片计数，验证的是真实的定位与断言逻辑。
+- 本地 HTTP + 假登录态跑完五个动作的命令主流程：导出前后内容、刷新复验、截图落盘、`result.json` 与 `verified`。截图用全黑图，因为验收要求「非空白」。
+
+整体覆盖率回到 81.6%（14749/18067 语句）。
+
+## 0.9.34 — 2026-11-25
+
+修复 0.9.33 的 Windows 发布测试失败，保留轻文档编辑与全文样式等既有业务能力。
+
+- 图片测试路径通过 JSON 编码生成，正确处理 Windows 反斜杠；CI 失败时保留测试日志和具体失败用例。
+- Cookie 续期绑定发起请求时的共享会话版本，切号或退出后到达的旧响应不能覆盖新会话。
+- 轻文档选区把字符索引转换为浏览器使用的 UTF-16 偏移，避免 emoji 等字符导致定位错误。
+- 全文样式在全选后的设值前、每段格式写入前重新检查协作者；检查失败即停止，并保留已写入段数，禁止自动重放部分写入。
+- npm 发布失败或新版本在等待期内不可见时，发布任务明确失败，避免 GitHub 有附件但 npm 未发布仍显示成功。
+
+验证：修复提交的 Windows/Linux 全量测试、80% 覆盖率门禁和 CodeQL 检查均通过；三项会话及浏览器日志的 P2 问题在独立 PR 跟进。
+
+## 0.9.35 — 2026-11-25
+
+完成独立 PR #7 的三项 P2 修复，保留现有文件管理、轻文档与各类编辑动作。
+
+- 共享会话文件损坏或不可读时直接报错，不再回退本地旧账号；写入也拒绝把损坏记录当成 revision 0 覆盖。仅记录不存在时保留旧版回退行为。
+- 登录、会话采集（session harvest）和编辑器退出后正确关闭浏览器日志句柄，并在读取失败诊断后删除临时日志；启动失败路径同样清理。
+- 响应 Cookie 没有合法 Path 时使用实际请求目录，保留编码路径与同名 Cookie 的删除范围，避免凭据作用范围扩大。
+
+验证：Windows/Linux 全量测试及 CodeQL 全部通过；本地 Go 覆盖率 81.59%，76 项 Python 测试、静态检查、构建和文档检查通过。损坏会话文件需要检查处理，不提供静默覆盖恢复；显式环境变量覆盖语义保持不变。
+
+## 0.9.36 — 2026-11-26
+
+- `share` 恢复为可执行：支持 7 档分享权限（private / readonly / commentable / editable / enterprise_*），写入后重新读取 shareMode 验收；`import --share` 同步生效。
+- `get --format` 按文件类型导出：文档 md/docx/pdf/jpg（`--embed-images false` 关闭内嵌图片）、文稿 docx/wps/pdf、表格 xlsx、幻灯片 pptx/pdf；不支持的组合在请求前拒绝。
+- `pull` 把服务端「暂不支持该导出类型」（3613）单独计数，不再让整个批次以失败退出。
+- 新增 `preview`：输出固定 `/files/<guid>` 预览地址。
+- `editor` 的 history-show / comments-show 改调套件根级 SDK 并等待面板渲染；新增 `save-version`（createRevision）与 `print`（sdk.print）动作。
+- 新增轻文档 `doc-page-width`（标准/加宽/自适应），以纸张容器 `page-width-*` 类验收。
+- 修正误报：`doc-image` 导出引用异步滞后不再判失败；`document-paragraph` 非目标段字符属性快照差异降级；`document-graphic` 仅在正文变化时失败，版式重排记为告警；幻灯片主题允许对象层级重排。
+
+## 0.9.37 — 2026-11-26
+
+- 修正套件前端 SDK 根：产品页实际门面是 `window.__SM__.editor`，此前只探测 `_sdk` / `smsdk.__DRIVE_SDK__` / `globalThis.sdk`，导致 history / comments / print 落到旧的 `actions.showViewHistory` 假成功。`history-show` / `comments-show` / `save-version` / `print` 现直接调用根级 facade，文档与表格均实测通过。
+- 动作前等待编辑器真正渲染：`editor.initialized`、`sdk._rendered` 或首帧 canvas 就绪后再调用，并在就绪后留一帧稳定时间；面板类动作再用轮询确认面板出现，解决"接口调用成功但侧栏不渲染"。
+- 新增 `cell-history`：在表格画布上发真实右键事件，深度遍历 shadow DOM 找到「查看单元格历史」并点击，面板可见才算成功。
+- 页面动作默认保留浏览器窗口，方便直接查看面板；批量验收用 `--close` 关闭。返回增加 `browserKept` / `browserProfile`。
+- 浏览器降级启动时加 `--test-type`，去掉 `--no-sandbox` 的黄色警告条，避免验收截图被无关提示干扰。
+- `comment-add` 仍为页面操作：评论输入区由画布绘制，无法稳定定位输入焦点，自动提交会误写单元格，因此不提供命令。
+
+
+## 0.9.38 — 2026-11-26
+
+### 修复：写入成功却判失败
+
+- 文稿 `document-page` 写页边距不再重置页眉/页脚距离：显式沿用原 `pgMar.header/footer`，被编辑器改写时自动恢复一次；导出与重开均核对。页面设置重写会显式写出 `cols.sep` 等默认值，验收改按等效值判定。
+- 文稿 `document-replace` 继承被替换字符的字体、字号、颜色与行内标记：编辑器粘贴为纯文本，写入后按原 `rPr` 回填并逐字核对。带格式段落的替换不再丢失格式。
+- 文稿 `document-mention` 回读兼容提及节点嵌套：提及节点常被包在超链接外壳内，改为按模型逐层遍历定位 `atType=1` 节点，不再报“提及段落模型不可读取”。
+- 所有文稿布局动作验收失败时回显 `diff`（属性 → 旧值/新值）并写 `failure-diff.json`，不再只给一句“验收失败”。
+- 幻灯片 `slide-theme` 验收失败定位到具体页与对象（文字、样式、几何、备注、页面尺寸）。
+
+### 修复：应用表格
+
+- `table-field-add` / `table-record-add` 的 `viewTargetGuids` 只提交当前激活视图的锚点：表里同时存在看板视图、或多个 Grid 视图时不再返回 HTTP 400（服务端要求 viewTargetGuids 仅含单一视图，此前把每个 Grid 视图都列进去会报 `invalid viewTargetGuids`）。
+- SDK 非 2xx 响应回显服务端 `errorCode`/`error`/响应正文，不再只有一句“SDK 请求失败（HTTP 400）”。
+- 表内没有任何 Grid 视图（只有看板/日历）时也能执行写动作：就绪判定接受任一原生视图渲染，不再空等 5 分钟。
+- 视图展示验收按“可见记录子集”核对：每条已渲染记录都必须与独立 API 一致，长表格虚拟化未挂载的行不再判失败，结果用 `virtualized` 与记录数标注。
+- `table-reference-add` 在字段菜单被重绘时重新悬停（最多 5 次），仍失败才报错。
+
+### 修复：登录态与电子表格
+
+- 就绪探测新增快速失败：页面加载完成仍无编辑器 SDK 且协作名单未就绪时，30 秒判定登录态失效并提示 `shimo-net login`；已收到协作名单的页面不受影响。
+- `read` 的表格标题改用工作簿真实工作表名（此前固定输出 `Sheet 1`，与 API 名不一致，照抄会 404）。
+- `schema` 收录 7 个电子表格动作（`sheet-values/update/append/insert/delete/format/merge`）及 payload 契约，`schema --action sheet-update` 可直接查。
+
+### 其他
+
+- `phase3` 未指定 `--out` 时自动创建受管证据目录并在结束输出路径；超过 7 天或 256 MB 的历史证据自动清理，`--out` 指定的交付物不受影响。
+
+- 新增 `shimo-net update [--check] [--json]`：按 npm / 原生安装方式更新当前 CLI，只升级到最新稳定版本，不降级。
+- 原生更新使用 GitHub Release SHA-256 校验及版本运行检查；下载或验证失败保留旧程序。npm 安装更新整个包，保留全局或项目安装位置。
+- 更新不修改石墨登录、服务地址和助手技能；旧版 CLI 需要先按原安装方式升级一次才能使用新命令。
+
+- `editor --action mentions-list/comments-list` 改为直接 HTTP 读取页面签名与 API，不启动浏览器；轻文档输出提及 `#atGuid` 和评论 `#selectionGuid` 定位链接。JSON 保留原始结果并增加链接与计数，同一评论位置去重；缺少定位信息时明确提示。
+
+## 0.9.40 — 2026-11-28
+
+本轮按 0.9.39 产品评测报告（43 个场景 / 227 次执行 / 14 项问题）修复，重点是「不要把没证据的事说成完成」。
+
+分段实施计划见 [产品验收修复计划](docs/internal/cli-product-remediation.md)。本版本交付第一批修复；宿主会话接入及其余表格能力仍按后续批次推进，不计为本版本已完成能力。
+
+- `get --format pdf` 对在线电子表格自动路由页面菜单；未指定 `--out` 时 PDF 不随临时证据清理。
+- `schema --action` 可查询冻结、筛选和 PDF 页面动作，明确真实 `editor` 入口与参数。
+- 展示契约区分链接、CLI 页面与本地产物；宿主登录状态未知时返回 null/unknown，不把 `open` 描述成已注入会话，也不附不存在的 `--verify`。本地凭据存在与服务端账号验证分开报告。
+- 纯 HTTP 表格动作返回链接展示契约，只有实际进入浏览器执行分支才返回 `browserOpened:true`，避免默认模式或 `--no-browser` 误报已打开浏览器。
+
+### 新增
+
+- `editor --action sheet-export-pdf`：表格 PDF 只能由页面生成（服务端 `/files/export` 对该类型返回 3613「暂不支持该导出类型」）。命令驱动 更多 → 下载 → 纯图PDF → 导出设置（等「共 N 页」且不再「正在准备导出」）→ 下一步，把浏览器下载限制到临时目录，核验 `%PDF` 信封/大小后再落到 `--out`；同时留 before/menu/dialog/after 四张截图。导出设置以当前对话框物证为准，不假定固定默认值，页数与渲染仍需独立解析。
+- `editor --action sheet-freeze`：走页面 façade（`activeSheet.setFrozenRowCount/setFrozenColumnCount`），写入后刷新页面重新读取冻结行列，并要求导出 XLSX 的单元格值/样式/合并结构未变。
+- `editor --action sheet-filter` / `sheet-filter-clear`：`tn.addFilter` / `deleteFilter`，重开后比对筛选区域行列与范围；已有其它筛选区域时先清理，不静默覆盖。
+- `session export [--out 文件]`：把共享会话导出成 0600 JSON，供宿主浏览器注入同一 origin；不覆盖已有文件，只打印路径与指纹，凭据不进 stdout。
+- JSON 结果新增 `auth` / `view` 契约：`view.transport`、`builtInBrowser.usable/reason/workaround`、`openWith`，让 Agent 按契约选择展示方式，而不是用内置浏览器打开编辑页再误判登录失效。
+
+### 修复
+
+- 未就绪误报登录失效：SDK 缺失宽限 30s→60s；错误码区分 `AUTH_REQUIRED`（页面跳到 `/login`）与 `EDITOR_NOT_READY`（资源/网络问题），信息里给出已等待时长、页面状态、`loginRedirect`、`nextActions`，不再倾倒原始 JSON。
+- 页面动作拒绝改为结构化：`code` + `bottleneck` + `pagePath` + `next`，退出码 3，`mutationAttempted:false`。已实测的瓶颈写进文档：排序调用后顺序不变且无可读状态、数据验证子系统延迟初始化且规则 schema 未公开、评论走云端服务（网格 remarks 只是批注）、清洗/透视依赖页面向导与服务端聚合。
+- 目录拉取的计数：`status:unsupported` 的条目不再回到落盘核验，避免对空路径做 `lstat` 后把「不支持」重复记成「失败」并倒扣成功数；最终状态改为互斥计数，额外给出 `complete`。
+- 表单标题同步：文件名基线缺失时不再整批中止，也不在空基线上盲改名，而是记录 `verified:false` 与 `warning`，其余题型继续执行。
+- 带动画幻灯片的正文提取（`parse` / `read`）：按 XML 元素路径排除 `timing` 子树，不再把动画属性当正文。
+
+### 文档与测试
+
+- 能力矩阵按「原生命令 / 页面 façade / 页面菜单 / 人工」重新标注冻结、筛选、PDF 导出，并把 3613 限制写进限制列；`capabilities.json` 重新生成，能力数 51→52。
+- 新增登录态三态对照表（内置预览无 cookie / `AUTH_REQUIRED` / `EDITOR_NOT_READY`）与替代展示方式。
+- 新增筛选/冻结 payload 校验测试、下载落盘与 PDF 信封测试、`view`/`auth` 契约测试；PDF 导出保留 env 门控的端到端探针（真实夹具）。
+
+## 0.9.39 — 2026-11-27
+
+- 幻灯片独立动作修复：形状填充、边框颜色与层级不再要求显式几何；表头填充兼容默认/继承单元格样式；普通内容占位符支持 obj/省略 type；文字轮廓检查不再扫描无关页；动画字号可选；单项放映设置不再依赖另一项写接口。新增独立请求与非目标变化回归测试，范围见 [幻灯片命令参考](docs/phase3-slide-commands.md)。
+
+- 主题切换核验补齐未匹配占位符的原生行为：仅允许无内容/无自定义样式的空框移除，保留非空框原有效位置；官方外阴影模糊半径按确切单位换算处理序列化截断。
+- 修复整册替换因主题图片导出文件名重建而误报资源变化：保留关系元数据与实际文件字节核验。替换允许 old/new 互相包含，改为一次替换后的完整段落及残留计数核验，仍拒绝相同词及跨格式 run 的旧词。
+
+- 文稿独立设置：新增段落 `align`；分栏保留间距/分隔线，缺省页眉/页脚距离通过写前原生读取保留；主题字体使用单次原生事务，保留所有样式字体及显式字体覆盖。替换保留四种语言字体及对应主题槽位、字号和行内格式，目标之后的超链接不再阻塞前方普通文字定位。
+- 文稿图形和表格样式：精确识别浮动图形派生边界、默认箭头调整、无主题空形状的等效原生样式、实线省略写法及既有表边框的零间距；实际非目标几何、字体、颜色和边框变化仍拒绝。
+- 应用表格：空 Grid/看板/日历及筛选为空可通过绑定真实渲染器与原生记录集合验收；复制增加日期、链接和全空附件支持，仍严格比较内容与视图；删除视图按原生规则精确核验后继序号调整。
+- 表单首次编辑：只读等待原生初始化草稿保存，期间目标、权限或正文变化即拒绝；不自动重放写入。未知答卷题目错误提示指向已发布题目的真实 ID。
+
+## 0.9.42 — 2026-12-07
+
+本轮修两件事：Agent 沙箱终端、容器里 Chrome 起不来导致整条页面动作链路失效；轻文档缺「写入文字」的动作，空白新文档只能靠 `import` 绕开。
+
+### 修复
+
+- 受限环境自动适配：启动 Chrome 前先探测当前进程是否已被外层沙箱约束。macOS 用 `sandbox-exec -p '(version 1)(allow default)'` 的退出码 71 作为「内核拒绝嵌套沙箱」的证据，比读 `SANDBOX_*` 环境变量可靠；Linux 认 `/.dockerenv`、`/proc/1/cgroup` 与 `container`。命中即改用 `--no-sandbox --test-type --disable-gpu`。结果用 `sync.OnceValue` 缓存，进程内只探一次（实测约 8ms）。
+- 探测漏判兜底：Chrome 日志证实是其自身子进程沙箱建不起来时，`phase3` 自动带 `--no-sandbox` 重放一次。判定走哨兵错误 `errors.Is`，不匹配中文文案；无关失败（超时、网络）不重试。
+- 桌面安全默认不变：普通终端仍使用 Chrome 完整沙箱，`SHIMO_NET_NO_SANDBOX=1` 降为探测失灵时的兜底开关。
+- `session harvest` 的浏览器启动统一走同一判定，不再只在显式设置变量时才降级。
+- 空段落不再是死角：`doc-format`/`doc-paragraph` 的 `text` 校验仍然要求非空，但报错直接指向 `doc-insert`，不再让人以为「CLI 写不了空文档」。
+
+### 新增
+
+- `doc-insert`（轻文档写入文字）：`{"paragraph":1,"text":"","position":"replace","content":["第一段","第二段"]}`。`text` 是目标段落当前正文、用于写前核对，**允许空串**——空串表示「这段现在确实是空的」，正是新建文档的状态。默认 `replace`（整段替换，空段落即填空），`after` 会在该段末尾回车撑出新段落再写入；`before` 未实现，要写在某段前面对上一段用 `after`。
+- 写入走编辑器自己的粘贴管线（与 `doc-table`/`doc-image` 同一通道），不是 SDK 调用；三份独立证据：写后逐段比对全篇（新增到位、原段落未丢、顺序未乱）、导出 md 必须含写入内容、刷新页面后重读仍与期望一致。
+- `SHIMO_NET_CDP_URL`：把页面动作附着到宿主浏览器的 CDP 端点（`http://127.0.0.1:9222` 或 `ws://…/devtools/page/<id>`）。http 端点先 `PUT /json/new` 新开标签页，失败回落 `/json/list` 复用已有页面；只接受本机回环地址；与自启路径共用登录态注入、在场观察、导航与就绪等待。
+- 附着模式退出只断开连接，不发 `Browser.close`，宿主窗口与标签页原样保留。宿主是 IDE / 桌面客户端内置浏览器，或环境本身起不了浏览器进程（沙箱、容器）时，编辑器动作可以落在用户眼前那个窗口里。
+
+### 文档与测试
+
+- `docs/cli-reference.md`：错误表改为「CLI 自动降级、变量仅兜底」，新增「复用宿主浏览器」一节，写明附着模式的端点格式、回环限制与失败不回落。
+- `docs/phase3-commands.md`：轻文档一节新增「写入文字」示例与语义说明（含 `replace`/`after` 区别、`before` 未实现的原因）。
+- `docs/agent/SKILL.md`：受限环境不需要任何环境变量；轻文档能力行补上 `doc-insert`，并写明它允许空段落锚点。
+- 能力目录 `capabilities.json` 新增 18.4「写入文字」，能力数 52→53，能力矩阵与 `capabilities_generated.go` 由脚本重算。
+- 新增 `cli/browser_sandbox_test.go`、`cli/browser_attach_test.go`、`cli/phase3_lightdoc_insert_test.go`；`auth_security_test.go` 固定探测结果，避免在沙箱终端里跑 `go test` 假失败。
+- 全量 `go test ./cli` 通过；真实文档验证：新建空文档 → `doc-insert` 写 3 段 → `doc-paragraph` 设标题并居中 → `read` 读回一致。

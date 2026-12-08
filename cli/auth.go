@@ -95,12 +95,35 @@ func readCredFile() *Cred {
 }
 
 func credentialForOrigin(origin string) (string, string, error) {
+	return credentialForOriginURL(origin, nil)
+}
+
+// credentialForOriginURL 解析该请求要用的 cookie。u 为具体请求地址时，共享会话
+// 按 Secure / Path / Domain / Expires 过滤；env、文件、钥匙串只有一个整串值，
+// 没有属性可判，按原样返回。
+func credentialForOriginURL(origin string, u *url.URL) (string, string, error) {
 	if _, err := canonicalCredentialOrigin(origin); err != nil {
 		return "", "", err
 	}
 	// This override is explicitly supplied for the current command/origin.
 	if c := os.Getenv("SHIMO_NET_COOKIE"); c != "" {
 		return c, "env", nil
+	}
+	// 共享会话：同一系统用户下所有 CLI 读写同一份记录。只有记录存在时才生效，
+	// 未启用共享的机器行为不变。
+	header, state, err := sharedSessionCookieFor(origin, u)
+	if err != nil {
+		return "", "session", err
+	}
+	switch {
+	case header != "":
+		return header, "session", nil
+	case state == sessionSignedOut:
+		return "", "", errSharedSignedOut
+	case state == sessionSignedIn:
+		// 记录存在但本次请求没有可用 cookie。这里必须失败：继续往下走会用到
+		// 钥匙串里可能属于另一个账号的旧凭据。
+		return "", "session", errSessionNotApplicable
 	}
 	c := readCredFile()
 	if c == nil {
@@ -134,7 +157,12 @@ func credentialForOrigin(origin string) (string, string, error) {
 }
 
 func readCookieForOrigin(origin string) (string, error) {
-	cookie, _, err := credentialForOrigin(origin)
+	return readCookieForURL(origin, nil)
+}
+
+// readCookieForURL 按具体请求地址解析 cookie；u 为 nil 时按 origin 根路径。
+func readCookieForURL(origin string, u *url.URL) (string, error) {
+	cookie, _, err := credentialForOriginURL(origin, u)
 	return cookie, err
 }
 
@@ -213,8 +241,11 @@ func browserSandboxDisabled() bool {
 
 func chromeLaunchArgs(extra ...string) []string {
 	args := []string{}
-	if browserSandboxDisabled() {
-		args = append(args, "--no-sandbox", "--disable-gpu")
+	if chromeSandboxUnavailable() {
+		// 只有当前环境无法使用 Chrome 标准沙箱（已被外层沙箱约束、或运行在容器里）时
+		// 才降级；桌面终端保持 Chrome 默认沙箱。--test-type 用于抑制 Chrome 顶部那条
+		// "--no-sandbox 不受支持" 的黄色警告条，避免验收截图被这条与产品无关的提示干扰。
+		args = append(args, "--no-sandbox", "--test-type", "--disable-gpu")
 	}
 	return append(args, extra...)
 }
@@ -246,6 +277,9 @@ func (a *App) cmdLogin() error {
 	if err := saveConfig(a.Origin); err != nil {
 		return err
 	}
+	// 登录可能持续十几分钟。记下开始时的 revision，登录成功写共享会话时以它为前提：
+	// 期间别人退出或切号过，这次镜像会失败并提示，而不是把别人的状态盖掉。
+	baseRev := sessionRevision(a.Origin)
 	// If the user is already signed in inside Chrome, reuse that session
 	// instead of opening a second login window.  `login --new` deliberately
 	// skips the bridge so the user can switch accounts.
@@ -255,6 +289,7 @@ func (a *App) cmdLogin() error {
 				if err := writeCred(a.Origin, cookie); err != nil {
 					return err
 				}
+				warnSharedMirror(mirrorSession(a.Origin, cookie, "login", me, baseRev))
 				fmt.Printf("已复用本机浏览器登录态：%s <%s>\n", terminalText(str(me, "name")), terminalText(str(me, "email")))
 				fmt.Println("如需切换账号，请先运行 shimo-net logout，再运行 shimo-net login --new")
 				return nil
@@ -278,7 +313,8 @@ func (a *App) cmdLogin() error {
 	fmt.Printf("产品网址：%s\n", terminalText(a.Origin))
 	fmt.Printf("正在打开 %s 浏览器，请在窗口里用你自己的账号登录 %s…\n", browserLabelForBinary(chrome), terminalText(a.Origin))
 	cmd := exec.Command(chrome, args...)
-	cmd.Stdout, cmd.Stderr = nil, nil
+	logPath, cleanupLog := captureBrowserOutput(cmd)
+	defer cleanupLog()
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动浏览器失败：%w", err)
 	}
@@ -303,7 +339,7 @@ func (a *App) cmdLogin() error {
 		time.Sleep(150 * time.Millisecond)
 	}
 	if port == 0 {
-		return errors.New("浏览器没有启动调试端口")
+		return explainBrowserFailure(errors.New("浏览器没有启动调试端口"), logPath)
 	}
 	target, err := waitPageTarget(port, a.Origin)
 	if err != nil {
@@ -311,31 +347,42 @@ func (a *App) cmdLogin() error {
 	}
 	ws, err := dialWS(target)
 	if err != nil {
-		return err
+		return explainBrowserFailure(err, logPath)
 	}
 	defer ws.Close()
 	if _, err := ws.Call(1, "Network.enable", nil, 10*time.Second); err != nil {
-		return err
+		return explainBrowserFailure(err, logPath)
 	}
 	loginDeadline := time.Now().Add(10 * time.Minute)
+	// 调试连接在握手后断开，说明浏览器已经不可用（沙箱起不来、渲染进程崩溃）。
+	// 之前这种状态要用户白等满 10 分钟，这里连续失败就带着原因退出。
+	cdpFailures := 0
 	id := 2
 	for time.Now().Before(loginDeadline) {
 		res, err := ws.Call(id, "Network.getAllCookies", nil, 8*time.Second)
 		id++
-		if err == nil {
-			cookies, cookieErr := loginCookiesForOrigin(res, a.Origin)
-			if cookieErr != nil {
-				return cookieErr
+		if err != nil {
+			cdpFailures++
+			if cdpFailures >= 6 {
+				return explainBrowserFailure(err, logPath)
 			}
-			if len(cookies) > 0 {
-				cookie := strings.Join(cookies, "; ")
-				if me, err := a.usersMeWithCookie(cookie); err == nil {
-					if err := writeCred(a.Origin, cookie); err != nil {
-						return err
-					}
-					fmt.Printf("登录成功：%s <%s>\n", terminalText(str(me, "name")), terminalText(str(me, "email")))
-					return nil
+			time.Sleep(1500 * time.Millisecond)
+			continue
+		}
+		cdpFailures = 0
+		cookies, cookieErr := loginCookiesForOrigin(res, a.Origin)
+		if cookieErr != nil {
+			return cookieErr
+		}
+		if len(cookies) > 0 {
+			cookie := strings.Join(cookies, "; ")
+			if me, err := a.usersMeWithCookie(cookie); err == nil {
+				if err := writeCred(a.Origin, cookie); err != nil {
+					return err
 				}
+				warnSharedMirror(mirrorSession(a.Origin, cookie, "login", me, baseRev))
+				fmt.Printf("登录成功：%s <%s>\n", terminalText(str(me, "name")), terminalText(str(me, "email")))
+				return nil
 			}
 		}
 		time.Sleep(1500 * time.Millisecond)
@@ -395,11 +442,22 @@ func hostOf(origin string) string {
 }
 
 func (a *App) cmdLogout() error {
+	// 先落共享退出标记：其他 Agent 的 CLI 会立刻停用，不再回退到本地凭据。
+	// 写入失败不能让命令静默成功——否则本机已退出，其他 Agent 还在用旧会话。
+	sessionErr := markSessionSignedOut(a.Origin, "logout")
 	clearCred()
-	if err := os.RemoveAll(profilePath()); err != nil {
-		return fmt.Errorf("凭据已删除，但专用浏览器配置清理失败：%w", err)
-	}
+	profileErr := os.RemoveAll(profilePath())
 	resetHarvestCache()
+	if sessionErr != nil || profileErr != nil {
+		msg := "本机凭据已清除"
+		if sessionErr != nil {
+			msg += fmt.Sprintf("，但共享退出未写入（其他 Agent 可能仍在使用旧会话）：%v", sessionErr)
+		}
+		if profileErr != nil {
+			msg += fmt.Sprintf("，且专用浏览器配置清理失败：%v", profileErr)
+		}
+		return errors.New(msg)
+	}
 	fmt.Println("已删除本机凭据及旧版 CLI 登录浏览器配置；已打开的浏览器账号不变")
 	return nil
 }

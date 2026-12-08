@@ -13,6 +13,10 @@ import (
 )
 
 const phase3EditorReadyTimeout = 300 * time.Second
+
+// phase3EditorSdkMissingGrace is how long a fully loaded page may stay without
+// an injected editor SDK before reporting loading failure, not auth failure.
+const phase3EditorSdkMissingGrace = 60 * time.Second
 const phase3EditorReadOnlyTimeout = 90 * time.Second
 
 // The editor bridge executes fixed, request-specific operations only. It does
@@ -21,11 +25,19 @@ type phase3EditorBrowser struct {
 	ws               *WSConn
 	cmd              *exec.Cmd
 	profile          string
+	attached         bool
+	logPath          string
+	cleanupLog       func()
 	debugURL         string
 	nextID           int
 	readyAttempts    int
 	startupEvidence  string
+	diagnosticDirs   []string
 	presenceObserver string
+	navURL           string
+	// 轻文档页面不挂 window.logged，协作名单里的当前用户只能靠 CLI 传入并记住，
+	// 长操作中途的每次写入复核都要用到它。
+	lightDocUserID string
 }
 
 func openPhase3Editor(target string) (*phase3EditorBrowser, error) {
@@ -51,11 +63,30 @@ func openPhase3EditorOnce(target, readiness string) (*phase3EditorBrowser, error
 
 // setup installs read-only diagnostics before the initial navigation.
 func openPhase3EditorWithSetup(target, readiness string, setup func(*phase3EditorBrowser) error) (*phase3EditorBrowser, error) {
+	b, err := openPhase3EditorAttempt(target, readiness, setup, false)
+	if err == nil || !shouldRetryWithoutChromeSandbox(err) {
+		return b, err
+	}
+	// 探测没覆盖到的受限环境（例如别的容器运行时）：证据明确指向 Chrome 自身沙箱
+	// 建不起来时，自动带 --no-sandbox 重放一次，不让用户去设环境变量。
+	return openPhase3EditorAttempt(target, readiness, setup, true)
+}
+
+func shouldRetryWithoutChromeSandbox(err error) bool {
+	return errors.Is(err, errChromeSandboxDenied) && !chromeSandboxUnavailable()
+}
+
+func openPhase3EditorAttempt(target, readiness string, setup func(*phase3EditorBrowser) error, noChromeSandbox bool) (*phase3EditorBrowser, error) {
 	if explicitNoBrowser(&App{}) {
 		return nil, errors.New("当前设置禁止启动浏览器；本次未创建或启动隔离编辑器")
 	}
 	if !sameCookieHost(target) {
 		return nil, errors.New("目标 host 与登录 origin 不一致；未启动编辑器")
+	}
+	// 宿主给了 CDP 端点就复用它（内置浏览器、已打开的调试实例），不再自己拉进程：
+	// 沙箱里起不来 Chrome 的环境，以及需要"就在用户眼前那个窗口里写"的场景都走这条。
+	if endpoint := cdpEndpoint(); endpoint != "" {
+		return openAttachedEditor(endpoint, target, readiness, setup)
 	}
 	chrome, err := findChrome()
 	if err != nil {
@@ -65,16 +96,21 @@ func openPhase3EditorWithSetup(target, readiness string, setup func(*phase3Edito
 	if err != nil {
 		return nil, err
 	}
-	b := &phase3EditorBrowser{profile: profile, nextID: 200}
-	b.cmd = phase3ChromeCommand(chrome, chromeLaunchArgs("--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--user-data-dir="+profile, "--remote-debugging-port=0", "about:blank")...)
+	b := &phase3EditorBrowser{profile: profile, nextID: 200, navURL: target}
+	args := chromeLaunchArgs("--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--user-data-dir="+profile, "--remote-debugging-port=0", "about:blank")
+	if noChromeSandbox {
+		args = append([]string{"--no-sandbox", "--test-type", "--disable-gpu"}, args...)
+	}
+	b.cmd = phase3ChromeCommand(chrome, args...)
+	b.logPath, b.cleanupLog = captureBrowserOutput(b.cmd)
 	if err = b.cmd.Start(); err != nil {
-		_ = os.RemoveAll(profile)
+		b.Close()
 		return nil, err
 	}
 	fail := func(e error) (*phase3EditorBrowser, error) { b.Close(); return nil, e }
 	port, err := waitDevToolsPort(filepath.Join(profile, "DevToolsActivePort"), 45*time.Second)
 	if err != nil {
-		return fail(err)
+		return fail(explainBrowserFailure(err, b.logPath))
 	}
 	wsURL, err := waitPageTarget(port, "about:blank")
 	if err != nil {
@@ -83,45 +119,71 @@ func openPhase3EditorWithSetup(target, readiness string, setup func(*phase3Edito
 	b.debugURL = wsURL
 	b.ws, err = dialWS(wsURL)
 	if err != nil {
+		return fail(explainBrowserFailure(err, b.logPath))
+	}
+	if err = b.completeEditorSetup(target, readiness, setup); err != nil {
 		return fail(err)
 	}
+	return b, nil
+}
+
+// completeEditorSetup 是"已连上页面目标"之后的公共收发：注入登录态、装在场观察器、
+// 导航到目标文档并等到编辑器就绪。自启 Chrome 与附着宿主浏览器共用这一段。
+func (b *phase3EditorBrowser) completeEditorSetup(target, readiness string, setup func(*phase3EditorBrowser) error) error {
 	cookie, err := authCookie()
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	if err = setCookies(b.ws, target, cookie); err != nil {
-		return fail(errors.New("无法设置隔离编辑器登录态"))
+		return fmt.Errorf("无法设置隔离编辑器登录态：%w", explainBrowserFailure(err, b.logPath))
 	}
 	observer, _ := json.Marshal(guidFromURL(target))
 	b.presenceObserver = phase3PresenceObserver(string(observer))
 	if err = b.installPresenceObserver(time.Now().Add(20 * time.Second)); err != nil {
-		return fail(err)
+		return err
 	}
 	if setup != nil {
 		if err = setup(b); err != nil {
-			return fail(err)
+			return err
 		}
 	}
 	initialDeadline := time.Now().Add(phase3EditorReadyTimeout)
 	if err = b.navigateInitial(target, initialDeadline); err != nil {
-		return fail(err)
+		return err
 	}
 	time.Sleep(1500 * time.Millisecond)
 	if err = b.waitInitialReady(readiness, time.Until(initialDeadline)); err != nil {
-		return fail(b.captureReadinessFailure(err))
+		return b.captureReadinessFailure(err)
 	}
-	return b, nil
+	return nil
 }
+
 func (b *phase3EditorBrowser) Close() {
 	if b.ws != nil {
-		_, _ = b.ws.Call(9000, "Browser.close", nil, 2*time.Second)
+		if !b.attached {
+			// 附着的浏览器属于宿主：关掉整个 Browser 也会带走用户正在看的窗口。
+			_, _ = b.ws.Call(9000, "Browser.close", nil, 2*time.Second)
+		}
 		b.ws.Close()
 	}
 	if b.cmd != nil && b.cmd.Process != nil {
 		_ = b.cmd.Process.Kill()
 		_ = b.cmd.Wait()
 	}
-	_ = os.RemoveAll(b.profile)
+	if err := os.RemoveAll(b.profile); err != nil {
+		fmt.Fprintf(os.Stderr, "警告：临时浏览器配置未能清理（%s）：%s\n", terminalText(b.profile), terminalText(err.Error()))
+	}
+	for _, dir := range b.diagnosticDirs {
+		if err := retainManagedEvidence(dir); err != nil {
+			fmt.Fprintf(os.Stderr, "警告：浏览器诊断保留期限未能记录（%s）：%s\n", terminalText(dir), terminalText(err.Error()))
+		}
+	}
+	b.diagnosticDirs = nil
+	if b.cleanupLog != nil {
+		b.cleanupLog()
+		b.cleanupLog = nil
+	}
+	b.logPath = ""
 }
 func (b *phase3EditorBrowser) Eval(expression string) (any, error) {
 	return b.evalTimed(expression, 30*time.Second)
@@ -258,10 +320,17 @@ func phase3PollReady(timeout, interval time.Duration, probe func() (map[string]a
 			}
 			last = state
 			if state["login"] == true {
-				return attempts, errors.New("隔离编辑器未登录；本次就绪检查为只读")
+				return attempts, editorReadinessError("AUTH_REQUIRED", "隔离编辑器已跳转登录页；请先核对当前部署的已有会话，仅在会话确实失效时重新登录", attempts, state)
 			}
+			// The action's own readiness predicate is authoritative. Other
+			// suites may expose a different SDK root than _sdk/presentationSDK.
 			if state["ready"] == true {
 				return attempts, nil
+			}
+			if state["documentState"] == "complete" && state["sdk"] == "undefined" && state["presentationSDK"] == "undefined" && !phase3PresenceReady(state) {
+				if ms, ok := state["pageElapsedMs"].(float64); ok && ms >= float64(phase3EditorSdkMissingGrace/time.Millisecond) {
+					return attempts, editorReadinessError("EDITOR_NOT_READY", fmt.Sprintf("页面已加载 %s 但编辑器或目标方法仍未就绪；未发现明确鉴权失败证据。请检查页面资源、网络和目标能力，保留现有会话", time.Duration(ms)*time.Millisecond), attempts, state)
+				}
 			}
 		}
 		remaining := time.Until(deadline)
@@ -274,8 +343,53 @@ func phase3PollReady(timeout, interval time.Duration, probe func() (map[string]a
 		}
 		time.Sleep(delay)
 	}
-	detail, _ := json.Marshal(last)
-	return attempts, fmt.Errorf("等待编辑器或目标方法超时（%s，%d 次，last=%s）；本次就绪检查为只读", timeout, attempts, detail)
+	return attempts, editorReadinessError("EDITOR_NOT_READY", fmt.Sprintf("等待编辑器或目标方法超时（%s）；这不等于登录失效，请检查页面资源、网络和目标能力", timeout), attempts, last)
+}
+
+// Readiness can run after a mutation. Report only this read-only probe's state,
+// never claim the enclosing command has not written or is safe to replay.
+func editorReadinessError(code, message string, attempts int, state map[string]any) error {
+	elapsed := time.Duration(num(state, "pageElapsedMs")) * time.Millisecond
+	documentState := str(state, "documentState")
+	loginRedirect := boolv(state, "login")
+	path := str(state, "path")
+	hint := "编辑器脚本没有在预算内挂载：常见原因是静态资源被拦截、网络慢或页面停在骨架屏。保留当前会话重试即可，不要重复登录。"
+	stateSummary := compactStateJSON(state)
+	next := []string{"核对页面是否能正常打开该文件（浏览器手工打开一次即可区分资源问题）", "确认网络/代理没有拦截编辑器静态资源", "确认目标动作在本次部署确实存在（docs/internal-capability-matrix.md）"}
+	if code == "AUTH_REQUIRED" || loginRedirect {
+		hint = "页面被重定向到登录页（未登录或会话已失效），这才是会话失效的信号；先确认本机会话状态再登录。"
+		next = []string{"shimo-net session status --json 查看 CLI 会话来源与账号", "确需重新登录时执行 shimo-net login --new"}
+		path = "/login"
+	}
+	result := map[string]any{
+		"code": code, "stage": "editor-readiness", "readinessProbeReadOnly": true,
+		"attempts": attempts, "elapsedMs": int64(elapsed / time.Millisecond),
+		"documentState": documentState, "loginRedirect": loginRedirect,
+		"path": path, "nextActions": next, "lastReadiness": state,
+	}
+	message = fmt.Sprintf("%s；已等待 %s（第 %d 次探测），页面状态 %s，登录跳转 %v，最近一次探测 %s。%s",
+		message, elapsed.Round(time.Second), attempts, documentState, loginRedirect, stateSummary, hint)
+	return &commandError{Message: message, Result: result, ExitCode: 4}
+}
+
+// compactStateJSON keeps the last real probe visible in the message. It drops
+// the internal budget flag so a machine marker cannot be mistaken for a state.
+func compactStateJSON(state map[string]any) string {
+	if len(state) == 0 {
+		return "-"
+	}
+	trimmed := make(map[string]any, len(state))
+	for key, value := range state {
+		if key == "budgetExpired" {
+			continue
+		}
+		trimmed[key] = value
+	}
+	raw, err := json.Marshal(trimmed)
+	if err != nil {
+		return "-"
+	}
+	return truncateRunes(string(raw), 240)
 }
 
 func (b *phase3EditorBrowser) Capture(filename string) error {
@@ -300,7 +414,7 @@ func (b *phase3EditorBrowser) Capture(filename string) error {
 // A timed-out WebSocket may have consumed only part of a frame. Diagnostics
 // therefore use a new connection and never reuse the failed RPC stream.
 func (b *phase3EditorBrowser) captureReadinessFailure(cause error) error {
-	dir, err := os.MkdirTemp("", "shimo-phase3-browser-failure-")
+	dir, err := b.newDiagnosticDir("shimo-phase3-browser-failure-")
 	if err != nil {
 		return fmt.Errorf("%w；无法创建浏览器诊断目录：%v", cause, err)
 	}
@@ -343,4 +457,26 @@ func (b *phase3EditorBrowser) captureReadinessFailure(cause error) error {
 		return fmt.Errorf("%w；浏览器诊断保存失败：%v", cause, e)
 	}
 	return fmt.Errorf("%w；浏览器诊断：%s（截图成功=%v）", cause, dir, diagnostic["screenshotCaptured"])
+}
+
+// Keep recovery records active until Close: Capture may still copy them into
+// the command's evidence directory while the browser remains in use.
+func (b *phase3EditorBrowser) newDiagnosticDir(prefix string) (string, error) {
+	dir, err := newManagedEvidenceDir(prefix)
+	if err == nil {
+		b.diagnosticDirs = append(b.diagnosticDirs, dir)
+	}
+	return dir, err
+}
+
+// phase3PresenceReady reports whether the page has already received the server
+// presence list. A page that is collaborating is signed in even if its editor
+// SDK has not been injected yet, so it must keep waiting instead of being
+// declared logged out.
+func phase3PresenceReady(state map[string]any) bool {
+	presence, ok := state["presence"].(map[string]any)
+	if !ok {
+		return false
+	}
+	return presence["ready"] == true && presence["connected"] == true
 }

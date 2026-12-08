@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,7 +63,11 @@ func harvestDisabled() bool {
 // Only the absence of stored credentials permits automatic browser discovery.
 // An expired, unreadable or origin-mismatched record requires explicit login.
 func authCookieForOrigin(origin string) (string, error) {
-	c, err := readCookieForOrigin(origin)
+	return authCookieForURL(origin, nil)
+}
+
+func authCookieForURL(origin string, u *url.URL) (string, error) {
+	c, err := readCookieForURL(origin, u)
 	if err == nil && c != "" {
 		return c, nil
 	}
@@ -72,10 +77,13 @@ func authCookieForOrigin(origin string) (string, error) {
 	if explicitNoBrowser(&App{}) {
 		return "", errors.New("未登录且当前设置禁止启动浏览器；未尝试复用浏览器会话")
 	}
+	// 抓取前取 revision：抓取期间若有人登录或退出，这次镜像会撞版本而不是覆盖。
+	baseRev := sessionRevision(origin)
 	if c, err := harvestChromeSessionForOrigin(origin, false); err == nil && c != "" {
 		if err := writeCred(origin, c); err != nil {
 			return "", err
 		}
+		warnSharedMirror(mirrorSession(origin, c, "harvest", nil, baseRev))
 		return c, nil
 	}
 	return "", errors.New("未登录：没有已存凭据或可复用的浏览器会话；请运行 shimo-net login")
@@ -86,10 +94,16 @@ func authCookie() (string, error) {
 }
 
 func (a *App) requestCookie() (string, error) {
+	return a.requestCookieFor(nil)
+}
+
+// requestCookieFor 解析具体请求要用的 cookie。共享会话按该地址的 Secure/Path
+// 过滤；env、文件、钥匙串没有属性可判，返回整串。
+func (a *App) requestCookieFor(u *url.URL) (string, error) {
 	if explicitNoBrowser(a) {
-		return readCookieForOrigin(a.Origin)
+		return readCookieForURL(a.Origin, u)
 	}
-	return authCookieForOrigin(a.Origin)
+	return authCookieForURL(a.Origin, u)
 }
 
 func resetHarvestCache() {
@@ -336,26 +350,27 @@ func cookiesFromProfile(p browserProfile, origin string) (string, error) {
 		_ = os.WriteFile(filepath.Join(tmp, "Local State"), b, 0o600)
 	}
 
-	noSandbox := browserSandboxDisabled()
-	cmd, port, err := startHarvestBrowser(p.Binary, tmp, noSandbox)
+	noSandbox := chromeSandboxUnavailable()
+	cmd, port, logPath, cleanupLog, err := startHarvestBrowser(p.Binary, tmp, noSandbox)
+	defer cleanupLog()
 	if err != nil {
-		return "", err
+		return "", explainBrowserFailure(err, logPath)
 	}
 	defer func() {
 		if cmd != nil && cmd.Process != nil {
 			_ = cmd.Process.Kill()
-			_, _ = cmd.Process.Wait()
+			_ = cmd.Wait()
 		}
 	}()
 
 	cookies, err := readBrowserCookies(port)
 	if err != nil {
-		return "", err
+		return "", explainBrowserFailure(err, logPath)
 	}
 	return cookieJarForOrigin(cookies, origin), nil
 }
 
-func startHarvestBrowser(binary, profileDir string, noSandbox bool) (*exec.Cmd, int, error) {
+func startHarvestBrowser(binary, profileDir string, noSandbox bool) (*exec.Cmd, int, string, func(), error) {
 	portFile := filepath.Join(profileDir, "DevToolsActivePort")
 	_ = os.Remove(portFile)
 	args := []string{
@@ -378,17 +393,18 @@ func startHarvestBrowser(binary, profileDir string, noSandbox bool) (*exec.Cmd, 
 		args = append([]string{"--no-sandbox"}, args...)
 	}
 	cmd := exec.Command(binary, args...)
-	cmd.Stdout, cmd.Stderr = nil, nil
+	// 浏览器把沙箱初始化、渲染进程崩溃等原因写在 stderr 上；留档才能在失败时给出结论。
+	logPath, cleanupLog := captureBrowserOutput(cmd)
 	if err := cmd.Start(); err != nil {
-		return nil, 0, err
+		return nil, 0, logPath, cleanupLog, err
 	}
 	port, err := waitDevToolsPort(portFile, 8*time.Second)
 	if err != nil {
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-		return nil, 0, err
+		_ = cmd.Wait()
+		return nil, 0, logPath, cleanupLog, err
 	}
-	return cmd, port, nil
+	return cmd, port, logPath, cleanupLog, nil
 }
 
 func readBrowserCookies(port int) ([]browserCookie, error) {
@@ -496,9 +512,17 @@ func cookieJarForHost(cookies []browserCookie, host string) string {
 
 func (a *App) cmdSession() error {
 	if len(a.Pos) == 0 {
-		return errors.New("用法：shimo-net session <status|harvest> [--no-save]")
+		return errors.New("用法：shimo-net session <status|harvest|import|export|watch|logout> [--no-save] [--out 文件]")
 	}
 	switch a.Pos[0] {
+	case "import":
+		return a.cmdSessionImport()
+	case "export":
+		return a.cmdSessionExport()
+	case "watch":
+		return a.cmdSessionWatch()
+	case "logout":
+		return a.cmdSessionLogout()
 	case "status":
 		_, source, _ := credentialForOrigin(a.Origin)
 		out := map[string]any{
@@ -509,11 +533,27 @@ func (a *App) cmdSession() error {
 			"harvest":  !harvestDisabled() && !explicitNoBrowser(a),
 			"profiles": len(browserProfiles()),
 		}
+		shared := sessionStatusMap(a.Origin)
+		for k, v := range shared {
+			if k != "origin" {
+				out[k] = v
+			}
+		}
+		out["bridge"] = map[string]any{
+			"inbound":  "宿主已有登录态时：shimo-net session import 读 stdin（cookie 头或 cookies 数组）",
+			"outbound": "宿主需要在自身浏览器打开编辑页时：shimo-net session export --out <文件>，由宿主注入同一 origin 的 cookie",
+			"preview":  "宿主内置浏览器不共享 CLI 会话；不要把「内置预览显示登录页」当成 CLI 登录失效",
+		}
 		if a.JSON {
 			return a.printJSON(out)
 		}
 		fmt.Printf("产品网址：%s\n", terminalText(a.Origin))
-		fmt.Printf("显式会话：环境变量=%v Keychain=%v 文件=%v\n", out["env"], out["keychain"], out["file"])
+		fmt.Printf("显式会话：环境变量=%v Keychain=%v 文件=%v 共享会话=%v\n", out["env"], out["keychain"], out["file"], out["shared"])
+		if boolv(out, "shared") {
+			if acct, ok := out["account"].(map[string]any); ok {
+				fmt.Printf("共享账号：%s <%s>（revision %v，%v 个 cookie，%v）\n", terminalText(str(acct, "name")), terminalText(str(acct, "email")), out["revision"], out["cookieCount"], out["authState"])
+			}
+		}
 		fmt.Printf("浏览器复用：%v（发现 %v 个浏览器配置）\n", out["harvest"], out["profiles"])
 		return nil
 	case "harvest":
@@ -524,6 +564,7 @@ func (a *App) cmdSession() error {
 			return errors.New("SHIMO_NET_COOKIE 正在覆盖本机账号；请先取消环境变量再保存浏览器会话，或用 --no-save 仅验证")
 		}
 		resetHarvestCache()
+		baseRev := sessionRevision(a.Origin)
 		cookie, err := harvestChromeSessionForOrigin(a.Origin, true)
 		if err != nil {
 			return err
@@ -536,6 +577,7 @@ func (a *App) cmdSession() error {
 			if err := writeCred(a.Origin, cookie); err != nil {
 				return err
 			}
+			warnSharedMirror(mirrorSession(a.Origin, cookie, "harvest", me, baseRev))
 		}
 		out := map[string]any{"ok": true, "source": "browser", "saved": !a.has("--no-save"),
 			"storage": "none", "cookieCount": len(strings.Split(cookie, "; ")), "account": map[string]any{

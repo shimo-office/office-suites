@@ -124,6 +124,12 @@ func preparePhase3TableEdit(action string, payload, before map[string]any) (phas
 		return p, errors.New("数据表无可验证视图")
 	}
 	view, _ := views[0].(map[string]any)
+	for _, v := range views {
+		if candidate, ok := v.(map[string]any); ok && str(candidate, "type") == "Grid" {
+			view = candidate
+			break
+		}
+	}
 	viewGuid := str(view, "guid")
 	var err error
 	switch action {
@@ -224,28 +230,38 @@ func preparePhase3TableFields(p *phase3TableEditPlan, payload, before map[string
 		cols = append(cols, map[string]any{"guid": id, "name": name, "type": typ, "isPrimary": false, "props": props})
 		fields[id] = map[string]any{"name": name, "type": typ, "isPrimary": false, "props": props, "desc": "", "formQuestionGuid": ""}
 	}
-	return p.add("CreateColumn", map[string]any{"tableGuid": p.TableGuid, "viewGuid": viewGuid, "viewTargetGuids": phase3TableAppendTargets(before, "fields", p.CreatedIDs), "cols": cols})
+	return p.add("CreateColumn", map[string]any{"tableGuid": p.TableGuid, "viewGuid": viewGuid, "viewTargetGuids": phase3TableAppendTargets(before, "fields", viewGuid, p.CreatedIDs), "cols": cols})
 }
-func phase3TableAppendTargets(table map[string]any, key string, ids []string) map[string]any {
-	out := map[string]any{}
+// phase3TableAppendTargets returns the single viewTargetGuids entry the SDK
+// expects for CreateColumn/CreateRow: a map keyed only by the active view,
+// whose value anchors the new columns/rows at the end of that view's member
+// order. The server rejects a map that lists several views here (HTTP 400
+// "invalid viewTargetGuids"), so we emit exactly the active view rather than
+// every grid view; a Kanban/Gantt active view is never used for these writes
+// because the caller already resolves the active view to a grid.
+func phase3TableAppendTargets(table map[string]any, key, viewGuid string, ids []string) map[string]any {
+	items := []any{}
 	for _, v := range phase3TableRows(table, "views") {
 		view, _ := v.(map[string]any)
-		items, _ := view[key].([]any)
-		last := ""
-		if len(items) > 0 {
-			last, _ = items[len(items)-1].(string)
+		if view == nil || str(view, "guid") != viewGuid {
+			continue
 		}
-		anchors := make([]string, len(ids))
-		for i := range anchors {
-			if i == 0 {
-				anchors[i] = last
-			} else {
-				anchors[i] = ids[i-1]
-			}
-		}
-		out[str(view, "guid")] = anchors
+		items, _ = view[key].([]any)
+		break
 	}
-	return out
+	last := ""
+	if len(items) > 0 {
+		last, _ = items[len(items)-1].(string)
+	}
+	anchors := make([]string, len(ids))
+	for i := range anchors {
+		if i == 0 {
+			anchors[i] = last
+		} else {
+			anchors[i] = ids[i-1]
+		}
+	}
+	return map[string]any{viewGuid: anchors}
 }
 func phase3TableValues(values map[string]any, fields map[string]map[string]any) error {
 	if len(values) == 0 {
@@ -312,7 +328,7 @@ func preparePhase3TableRecords(p *phase3TableEditPlan, payload, before map[strin
 		rows = append(rows, row)
 		expected[id] = phase3TableCopy(m)
 	}
-	return p.add("CreateRow", map[string]any{"tableGuid": p.TableGuid, "viewGuid": viewGuid, "viewTargetGuids": phase3TableAppendTargets(before, "records", p.CreatedIDs), "rows": rows})
+	return p.add("CreateRow", map[string]any{"tableGuid": p.TableGuid, "viewGuid": viewGuid, "viewTargetGuids": phase3TableAppendTargets(before, "records", viewGuid, p.CreatedIDs), "rows": rows})
 }
 func preparePhase3TableConditional(p *phase3TableEditPlan, payload, before map[string]any, viewGuid string) error {
 	where, ok := payload["where"].(map[string]any)
@@ -599,7 +615,7 @@ func (a *App) cmdPhase3TableEdit() (runErr error) {
 		return err
 	}
 	commandRecord := map[string]any{"argv": os.Args, "targetGuid": s.guid, "tableGuid": tableGuid, "startedUTC": started.UTC().Format(time.RFC3339), "startedShanghai": started.In(time.FixedZone("Asia/Shanghai", 8*3600)).Format(time.RFC3339), "binarySHA256": fmt.Sprintf("%x", sha256.Sum256(binary))}
-	dir, err := phase3EvidenceDir(a.opt("--out"))
+	dir, err := a.phase3EvidenceDir(a.opt("--out"))
 	if err != nil {
 		return err
 	}

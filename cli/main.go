@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,7 +9,7 @@ import (
 	"strings"
 )
 
-const version = "0.9.27"
+const version = "0.9.42"
 
 func main() {
 	app := newApp(os.Args[1:])
@@ -27,6 +28,7 @@ type App struct {
 	Flags        map[string]string
 	Bool         map[string]bool
 	parseErr     error
+	evidence     *phase3EvidenceRun
 }
 
 func newApp(args []string) *App {
@@ -123,6 +125,13 @@ func (a *App) Run() error {
 		fmt.Println("shimo-net " + version)
 		return nil
 	case "schema":
+		if action := a.opt("--action"); action != "" {
+			out, err := schemaAction(action)
+			if err != nil {
+				return err
+			}
+			return a.printJSON(out)
+		}
 		return a.printJSON(schema())
 	}
 	fn, ok := dispatch(a)[a.Cmd]
@@ -144,20 +153,31 @@ func (a *App) Run() error {
 
 func dispatch(a *App) map[string]func() error {
 	return map[string]func() error{
-		"init": a.cmdInit, "config": a.cmdConfig,
+		"init": a.cmdInit, "config": a.cmdConfig, "update": a.cmdUpdate,
 		"login": a.cmdLogin, "logout": a.cmdLogout,
 		"whoami": a.cmdWhoami, "doctor": a.cmdDoctor,
 		"search": a.cmdSearch, "spaces": a.cmdSpaces, "ls": a.cmdLs, "info": a.cmdInfo,
 		"upload": a.cmdUpload, "import": a.cmdImport, "new": a.cmdNew, "rename": a.cmdRename,
 		"share": a.cmdShare, "audit": a.cmdAudit, "delete": a.cmdDelete, "trash": a.cmdTrash,
 		"restore": a.cmdRestore, "purge": a.cmdPurge, "read": a.cmdRead, "pull": a.cmdPull,
-		"get": a.cmdGet, "fav": a.cmdFav, "open": a.cmdOpen, "editor": a.cmdPhase2, "phase2": a.cmdPhase2, "subscriptions": a.cmdSubscriptions,
+		"get": a.cmdGet, "preview": a.cmdPreview, "fav": a.cmdFav, "open": a.cmdOpen, "editor": a.cmdPhase2, "phase2": a.cmdPhase2, "subscriptions": a.cmdSubscriptions,
 		"phase3": a.cmdPhase3,
 		"mkdir":  a.cmdMkdir, "session": a.cmdSession,
 	}
 }
 
 func (a *App) printJSON(v any) error {
+	if a.evidence != nil {
+		var out bytes.Buffer
+		enc := json.NewEncoder(&out)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(v); err != nil {
+			return err
+		}
+		a.evidence.output, a.evidence.jsonOutput = out.Bytes(), true
+		return nil
+	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")

@@ -89,6 +89,13 @@ func extractPptx(path string) (string, error) {
 		}
 		dec := xml.NewDecoder(rc)
 		var texts []string
+		inText := false
+		// Slide XML mixes可见正文 with animation metadata. Timing nodes carry
+		// values such as style.visibility as character data, so only text runs
+		// outside the timing tree are document content. Tracking the element
+		// path keeps this independent of namespace prefixes: fixtures and strict
+		// OOXML use different URIs for the same vocabulary.
+		depth, timingDepth := 0, 0
 		for {
 			tok, err := dec.Token()
 			if err == io.EOF {
@@ -98,10 +105,27 @@ func extractPptx(path string) (string, error) {
 				rc.Close()
 				return "", err
 			}
-			if t, ok := tok.(xml.CharData); ok {
-				if x := strings.TrimSpace(string(t)); x != "" {
-					texts = append(texts, x)
+			switch t := tok.(type) {
+			case xml.StartElement:
+				depth++
+				if t.Name.Local == "timing" && timingDepth == 0 {
+					timingDepth = depth
 				}
+				inText = timingDepth == 0 && t.Name.Local == "t"
+			case xml.CharData:
+				if inText {
+					if x := strings.TrimSpace(string(t)); x != "" {
+						texts = append(texts, x)
+					}
+				}
+			case xml.EndElement:
+				if t.Name.Local == "timing" && timingDepth == depth {
+					timingDepth = 0
+				}
+				if t.Name.Local == "t" {
+					inText = false
+				}
+				depth--
 			}
 		}
 		rc.Close()
@@ -199,7 +223,11 @@ func extractXlsx(path string) (string, error) {
 	if root.Name.Space == xlsxTextStrictNS {
 		relNS = xlsxTextStrictRelNS
 	}
-	var sheets []*zip.File
+	type xlsxTextSheet struct {
+		file *zip.File
+		name string
+	}
+	var sheets []xlsxTextSheet
 	for _, n := range list.children("sheet") {
 		id := ""
 		for _, attr := range n.Attr {
@@ -223,12 +251,12 @@ func extractXlsx(path string) (string, error) {
 			return "", fmt.Errorf("工作表 %s 的命名空间与工作簿不一致", n.attr("name"))
 		}
 		if partType == "worksheet" {
-			sheets = append(sheets, entries[rel.Target])
+			sheets = append(sheets, xlsxTextSheet{file: entries[rel.Target], name: n.attr("name")})
 		}
 	}
 	parts := []string{}
 	for i, s := range sheets {
-		rc, err := s.Open()
+		rc, err := s.file.Open()
 		if err != nil {
 			return "", err
 		}
@@ -305,7 +333,11 @@ func extractXlsx(path string) (string, error) {
 				lines = append(lines, strings.Join(r, "\t"))
 			}
 		}
-		parts = append(parts, fmt.Sprintf("## Sheet %d\n%s", i+1, strings.Join(lines, "\n")))
+		title := strings.TrimSpace(s.name)
+		if title == "" {
+			title = fmt.Sprintf("Sheet %d", i+1)
+		}
+		parts = append(parts, fmt.Sprintf("## %s\n%s", title, strings.Join(lines, "\n")))
 	}
 	return strings.Join(parts, "\n\n"), nil
 }

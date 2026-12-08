@@ -49,8 +49,30 @@ var httpClient = &http.Client{
 	},
 }
 
+// apiURL 拼出 /api/v1 命名空间下的完整地址。
+func (a *App) apiURL(path string) string {
+	return strings.TrimRight(a.Origin, "/") + "/api/v1" + path
+}
+
+// originURL 拼出同源、但不在 /api/v1 下的地址。
+func (a *App) originURL(path string) string {
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return strings.TrimRight(a.Origin, "/") + path
+}
+
+// parseURLOrNil 解析失败时返回 nil，交给 cookie 选择退回 origin 根路径。
+func parseURLOrNil(raw string) *url.URL {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
 func (a *App) request(path, method string, body any, raw []byte, headers map[string]string, cookie string) (*Response, error) {
-	return a.requestURL(strings.TrimRight(a.Origin, "/")+"/api/v1"+path, method, body, raw, headers, cookie)
+	return a.requestURL(a.apiURL(path), method, body, raw, headers, cookie)
 }
 
 // requestPath calls a same-origin endpoint that is outside the /api/v1
@@ -58,10 +80,7 @@ func (a *App) request(path, method string, body any, raw []byte, headers map[str
 // under /lizard-api, so keeping this separate prevents accidental path
 // rewriting for normal file APIs.
 func (a *App) requestPath(path, method string, body any, raw []byte, headers map[string]string, cookie string) (*Response, error) {
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	return a.requestURL(strings.TrimRight(a.Origin, "/")+path, method, body, raw, headers, cookie)
+	return a.requestURL(a.originURL(path), method, body, raw, headers, cookie)
 }
 
 func (a *App) requestURL(u, method string, body any, raw []byte, headers map[string]string, cookie string) (*Response, error) {
@@ -83,8 +102,12 @@ func (a *App) requestURLContext(ctx context.Context, u, method string, body any,
 	if err != nil {
 		return nil, err
 	}
+	// 保存请求发出前的版本；在途请求的续期不能覆盖其他客户端的新登录。
+	renewalSession, _ := readSessionRecord(a.Origin)
 	if cookie == "" {
-		cookie, _ = readCookieForOrigin(a.Origin)
+		// 没有调用方显式传入时按本请求的实际地址解析凭据：共享会话里的 cookie
+		// 要按 Secure 与 Path 过滤，不能把整份记录直接塞进来。
+		cookie, _ = readCookieForURL(a.Origin, req.URL)
 	}
 	req.Header.Set("referer", strings.TrimRight(a.Origin, "/")+"/")
 	req.Header.Set("x-requested-with", "XMLHttpRequest")
@@ -103,6 +126,12 @@ func (a *App) requestURLContext(ctx context.Context, u, method string, body any,
 			return nil, errors.New("拒绝向不同网址发送认证信息")
 		}
 	}
+	// 显式 Cookie/Header 可能属于其他账号，不能借这次响应更新共享账号。
+	if renewalSession == nil || renewalSession.AuthState != sessionSignedIn ||
+		req.Header.Get("Cookie") == "" || req.Header.Get("Authorization") != "" ||
+		req.Header.Get("Cookie") != sessionCookieHeaderFor(renewalSession, req.URL) {
+		renewalSession = nil
+	}
 	// A copied client preserves transport/timeouts but makes redirect handling
 	// invariant, even for caller-provided clients. No cookie follows a redirect.
 	client := *httpClient
@@ -120,11 +149,16 @@ func (a *App) requestURLContext(ctx context.Context, u, method string, body any,
 	if len(payload) > 0 {
 		_ = json.Unmarshal(payload, &data)
 	}
+	// 续期同步：服务端下发的 Set-Cookie 合并进共享会话，供其他 CLI 与宿主使用。
+	// 只有已存在共享记录时才写，普通单机使用不产生额外状态。
+	if len(resp.Header.Values("Set-Cookie")) > 0 {
+		mergeSetCookies(a.Origin, req.URL, renewalSession, resp.Cookies())
+	}
 	return &Response{Status: resp.StatusCode, Header: resp.Header, Data: data, Raw: payload}, nil
 }
 
 func (a *App) authRequest(path, method string, body any, raw []byte, headers map[string]string) (*Response, error) {
-	cookie, err := a.requestCookie()
+	cookie, err := a.requestCookieFor(parseURLOrNil(a.apiURL(path)))
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +177,7 @@ func (a *App) authRequest(path, method string, body any, raw []byte, headers map
 }
 
 func (a *App) authRequestPath(path, method string, body any, raw []byte, headers map[string]string) (*Response, error) {
-	cookie, err := a.requestCookie()
+	cookie, err := a.requestCookieFor(parseURLOrNil(a.originURL(path)))
 	if err != nil {
 		return nil, err
 	}

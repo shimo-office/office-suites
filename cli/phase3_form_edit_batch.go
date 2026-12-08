@@ -52,7 +52,7 @@ func (a *App) cmdPhase3FormEdit() (runErr error) {
 	if err != nil {
 		return err
 	}
-	dir, err := phase3EvidenceDir(a.opt("--out"))
+	dir, err := a.phase3EvidenceDir(a.opt("--out"))
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (a *App) cmdPhase3FormEdit() (runErr error) {
 	defer func() {
 		if runErr != nil {
 			_ = phase3WriteEvidence(filepath.Join(dir, "failure.json"), map[string]any{"ok": false, "action": "form-edit", "stage": stage, "completedSteps": completed, "currentStep": currentStep, "currentMayHaveApplied": currentMayHaveApplied, "mayHaveApplied": currentMayHaveApplied || len(completed) > 0, "error": runErr.Error(), "url": s.target})
-			runErr = fmt.Errorf("表单编辑失败（已完成%d步，当前步mayHaveApplied=%t，禁止重放整个批次）；证据 %s：%w", len(completed), currentMayHaveApplied, dir, runErr)
+			runErr = &commandError{Message: fmt.Sprintf("表单编辑失败（已完成%d步，当前步mayHaveApplied=%t，禁止重放整个批次）；证据 %s：%v", len(completed), currentMayHaveApplied, dir, runErr), Result: map[string]any{"stage": stage, "completedSteps": completed, "currentStep": currentStep, "currentMayHaveApplied": currentMayHaveApplied, "mayHaveApplied": currentMayHaveApplied || len(completed) > 0, "evidenceDir": dir}, NoReplay: currentMayHaveApplied || len(completed) > 0}
 		}
 	}()
 	b, err := phase3OpenFormEditor(s.target+"?debug=1", phase3FormReady)
@@ -104,6 +104,29 @@ func (a *App) cmdPhase3FormEdit() (runErr error) {
 	if err = phase3WriteEvidence(filepath.Join(dir, "before-structure.json"), snap); err != nil {
 		return err
 	}
+	// File title and form title are one native product setting. Capture the
+	// metadata baseline before the first draft write for a concurrent-name guard.
+	titleRequested := false
+	for _, request := range requests {
+		patch, _ := request["patch"].(map[string]any)
+		if str(request, "operation") == "meta" && patch["title"] != nil {
+			titleRequested = true
+		}
+	}
+	baselineName := ""
+	if titleRequested {
+		info, e := a.fileInfo(s.guid)
+		if e != nil {
+			return e
+		}
+		if str(info, "type") != "form" {
+			return errors.New("表单标题同步目标不是在线表单；未写入")
+		}
+		// A missing name is not a reason to drop the whole batch: the title is
+		// still written, but the file-name half of the contract is reported as
+		// unverified instead of being silently assumed.
+		baselineName = str(info, "name")
+	}
 	var expected map[string]any
 	for i, r := range requests {
 		currentStep = i + 1
@@ -123,6 +146,17 @@ func (a *App) cmdPhase3FormEdit() (runErr error) {
 		item := map[string]any{"step": i + 1, "operation": r["operation"], "serverVerified": true, "evidenceDir": stepDir}
 		completed = append(completed, item)
 		if err = phase3WriteEvidence(filepath.Join(dir, "progress.json"), map[string]any{"completedSteps": completed, "freshProfileVerified": false}); err != nil {
+			return err
+		}
+	}
+	var titleSync map[string]any
+	if titleRequested {
+		stage = "file-title-sync"
+		titleSync, err = a.phase3SyncFormTitle(s.guid, baselineName, str(expected, "title"))
+		if e := phase3WriteEvidence(filepath.Join(dir, "title-sync.json"), titleSync); e != nil {
+			return e
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -159,6 +193,9 @@ func (a *App) cmdPhase3FormEdit() (runErr error) {
 		return err
 	}
 	result := map[string]any{"ok": true, "action": "form-edit", "url": s.target, "actionVerified": true, "mutationAttempted": true, "completedSteps": completed, "verification": "each operation verified against signed server draft; final complete draft verified in fresh Chrome profile", "evidenceDir": dir, "scope": "requested draft mutations only; publication and respondent branch behavior require separate verification"}
+	if titleSync != nil {
+		result["titleSync"] = titleSync
+	}
 	if len(requests) == 1 {
 		result["operation"] = requests[0]["operation"]
 	}
@@ -186,12 +223,9 @@ func phase3FormRunOne(b *phase3EditorBrowser, s *phase3SDKSession, dir string, r
 	if before["canEdit"] != true {
 		return nil, false, errors.New("没有编辑权限")
 	}
-	serverBefore, err := s.formDraft(b)
+	before, serverBefore, err := phase3FormSyncedBefore(b, s, dir, before)
 	if err != nil {
 		return nil, false, err
-	}
-	if err = phase3VerifyForm(form, serverBefore); err != nil {
-		return nil, false, errors.New("浏览器草稿与服务端快照不一致；未写入")
 	}
 	expected, err = phase3FormExpected(form, req)
 	if err != nil {
@@ -289,4 +323,41 @@ func phase3FormRunOne(b *phase3EditorBrowser, s *phase3SDKSession, dir string, r
 		return nil, true, err
 	}
 	return expected, true, nil
+}
+
+// On first open the native editor initializes the draft title from the file
+// name. Its asynchronous save may lag behind the rendered editor. Wait only
+// for the unchanged browser baseline to reach the server; never ignore a diff
+// or resubmit an edit. The mutation still checks this returned snapshot/rev.
+func phase3FormSyncedBefore(b *phase3EditorBrowser, s *phase3SDKSession, dir string, before map[string]any) (map[string]any, map[string]any, error) {
+	baseline := before["form"].(map[string]any)
+	for attempt := 0; attempt < 6; attempt++ {
+		server, err := s.formDraft(b)
+		if err != nil {
+			return nil, nil, err
+		}
+		if phase3VerifyForm(baseline, server) == nil {
+			return before, server, nil
+		}
+		if err = phase3WriteEvidence(filepath.Join(dir, "preflight-draft-mismatch.json"), map[string]any{"browser": before, "server": server, "readAttempt": attempt + 1, "mutationAttempted": false}); err != nil {
+			return nil, nil, err
+		}
+		if attempt == 5 {
+			break
+		}
+		if err = b.CheckPresence(); err != nil {
+			return nil, nil, err
+		}
+		time.Sleep(time.Second)
+		current, err := phase3FormSnapshot(b)
+		if err != nil {
+			return nil, nil, err
+		}
+		form, ok := current["form"].(map[string]any)
+		if !ok || str(current, "guid") != s.guid || current["canEdit"] != true || phase3VerifyForm(baseline, form) != nil {
+			return nil, nil, errors.New("等待草稿保存时目标、权限或正文发生变化；未写入")
+		}
+		before = current
+	}
+	return nil, nil, errors.New("等待保存后浏览器草稿与服务端快照仍不一致；未写入；差异见 preflight-draft-mismatch.json")
 }
