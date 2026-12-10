@@ -222,6 +222,32 @@ func TestIssueReloginNeverReplaysMutationsOrPartialResults(t *testing.T) {
 	}
 }
 
+// A "401" inside a file name, row number or quoted server body must not be
+// mistaken for an expired session; only the status text the CLI writes counts.
+func TestIsAuthErrorMatchesStatusNotStray401(t *testing.T) {
+	for _, msg := range []string{
+		"登录已过期（HTTP 401）：未自动更换账号或重放请求；请显式运行 shimo-net login",
+		"写请求返回 HTTP 401；禁止自动重放，请先核查目标状态再重新登录",
+		"搜索失败：HTTP 401 unauthorized",
+		"HTTP 401",
+		"未登录：请先运行 shimo-net login",
+	} {
+		if !isAuthError(errors.New(msg)) {
+			t.Errorf("auth failure not recognised: %s", msg)
+		}
+	}
+	for _, msg := range []string{
+		"读取文件信息失败：HTTP 404（Q401 季度报告）",
+		"搜索失败：HTTP 500 {\"error\":\"row 401 out of range\"}",
+		"下载失败：HTTP 4011",
+		"sheet-update 失败：Sheet1!A401 不存在",
+	} {
+		if isAuthError(errors.New(msg)) {
+			t.Errorf("stray 401 treated as auth failure: %s", msg)
+		}
+	}
+}
+
 func TestIssueDoctorCLIEmitsOneJSONError(t *testing.T) {
 	c := exec.Command(os.Args[0], "-test.run=^TestIssueCLIProcess$", "--", "doctor", "--json")
 	c.Env = append(os.Environ(), "SHIMO_ISSUE_CLI_HELPER=1", "SHIMO_NET_STATE_DIR="+t.TempDir(), "SHIMO_NET_COOKIE=", "SHIMO_NET_DISABLE_HARVEST=1", "SHIMO_NET_KEYCHAIN_SERVICE=shimo-net-test-no-credentials")

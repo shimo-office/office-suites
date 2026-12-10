@@ -1,11 +1,13 @@
 package main
 
 import (
+	"crypto/tls"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseCDPEndpointOnlyAcceptsLoopback(t *testing.T) {
@@ -76,4 +78,48 @@ func TestPageTargetWebSocketFallsBackToList(t *testing.T) {
 func TestAttachedEditorCloseDoesNotTouchHostBrowser(t *testing.T) {
 	b := &phase3EditorBrowser{attached: true, nextID: 1}
 	b.Close()
+}
+
+// SHIMO_NET_CDP_URL accepts wss://, so the WebSocket client must speak TLS for
+// it instead of sending a plain HTTP upgrade to a TLS port. The certificate is
+// still verified: an untrusted one is refused.
+func TestDialWSSpeaksTLSForWSS(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = rw.Flush()
+		_, _ = io.Copy(io.Discard, conn)
+	}))
+	defer srv.Close()
+	endpoint := "wss" + strings.TrimPrefix(srv.URL, "https") + "/devtools/page/x"
+	if _, err := parseCDPEndpoint(endpoint); err != nil {
+		t.Fatalf("loopback wss endpoint rejected: %v", err)
+	}
+
+	if ws, err := dialWSWithTimeout(endpoint, 2*time.Second); err == nil {
+		ws.Close()
+		t.Fatal("untrusted certificate accepted")
+	}
+
+	trusted := srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	original := wsTLSConfig
+	wsTLSConfig = func(host string) *tls.Config {
+		cfg := original(host)
+		cfg.RootCAs = trusted
+		return cfg
+	}
+	t.Cleanup(func() { wsTLSConfig = original })
+	ws, err := dialWSWithTimeout(endpoint, 2*time.Second)
+	if err != nil {
+		t.Fatalf("wss handshake failed: %v", err)
+	}
+	ws.Close()
 }
