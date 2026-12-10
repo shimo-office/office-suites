@@ -18,7 +18,8 @@ FORBIDDEN_SUFFIXES = {'.sh', '.ps1', '.bat', '.cmd', '.exe', '.dll', '.so', '.dy
 # the original slug, so only that target ships under the enterprise name.
 WORKBUDDY_PREFIX = 'shimo-net-cli-ent'
 SUITE_MANUALS = ('phase3-commands.md', 'phase3-document-commands.md',
-                 'phase3-slide-commands.md', 'phase3-form-commands.md')
+                 'phase3-slide-commands.md', 'phase3-form-commands.md',
+                 'sheet-formulas.md')
 
 
 def package_prefix(target):

@@ -76,7 +76,7 @@ shimo-net phase3 '<目标链接>' --action <动作> --payload '<JSON>' --json
 |---|---|---|
 | 轻文档 `doc` / `/docs/` | `doc-insert` 写入文字（含空白新文档）、`doc-format` 字符、`doc-paragraph` 段落、`doc-replace` 替换、`doc-page-width` 页宽、`doc-table` 插表、`doc-image` 插图 | 正文及页面段落，确认完整原文、从 1 开始的段落号；`doc-insert` 的 `text` 允许空串（空段落），其余格式动作要求非空原文。不能套用 `document-*` 参数。见[轻文档及通用手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-commands.md)。 |
 | 文稿 `documentPro` / `/docx/` | `document-*` 字符、段落、页面、主题、文内表格及图形 | `phase3 --action document-layout-inspect`；取真实段落号、原文和结构。文内表格的 `expectedCell` 按当前坐标/文字构造，插删行列后重新读取。见[文稿手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-document-commands.md)及[布局手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-commands.md)。 |
-| 电子表格 / `/sheets/` | `editor --action sheet-values` 读区域；`editor --action sheet-update` 写值；需要导出核验的写入用 `phase3` 的 `sheet-*` | `read` 获取真实工作表名，再读目标区域。`phase3` 的 update/append/insert/delete/format/merge 必须带 `--read-range`，覆盖待核验区域。详见[编辑器与电子表格参考](https://github.com/shimo-office/office-suites/blob/main/docs/cli-reference.md)。 |
+| 电子表格 / `/sheets/` | `editor --action sheet-values` 读区域；`editor --action sheet-update` 写值；需要导出核验的写入用 `phase3` 的 `sheet-*` | `read` 获取真实工作表名，再读目标区域。`phase3` 的 update/append/insert/delete/format/merge 必须带 `--read-range`，覆盖待核验区域。详见[编辑器与电子表格参考](https://github.com/shimo-office/office-suites/blob/main/docs/cli-reference.md)。用公式做分析表、报表或看板时先读[公式与分析手册](https://github.com/shimo-office/office-suites/blob/main/docs/sheet-formulas.md)。 |
 | 幻灯片 / `/presentation/` | `slide-*` 文字、占位符、形状、表格、页面、主题、动画和放映 | `phase3 --action slide-design-inspect` 取页面、对象、主题和版式；仅取页面 ID 可用 `slide-inspect`。见[幻灯片手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-slide-commands.md)。 |
 | 应用表格 / `/tables/` | `table-*` 数据表、字段、记录、关联、视图及图表 | `phase3 --action table-inspect`；选定数据表用独立参数 `--table <guid>`。字段/记录/视图用真实 GUID，单选值用选项 GUID；不是 A1 单元格接口。见[应用表格手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-commands.md)。 |
 | 表单 / `/forms/` | `form-edit` 改草稿；`form-publish` 发布；`form-preview` / `form-respondent` 检查分支；`form-submit` 交一份真实答卷 | `phase3 --action form-draft` 读已保存草稿；`form-inspect` 读已发布题目；`form-results` 查结果。编辑、发布、提交分开处理，见[表单手册](https://github.com/shimo-office/office-suites/blob/main/docs/phase3-form-commands.md)。 |
@@ -85,7 +85,7 @@ shimo-net phase3 '<目标链接>' --action <动作> --payload '<JSON>' --json
 
 - **替换文字**：轻文档 `doc-replace` 用 `find/replace/scope`；文稿 `document-replace` 用 `find/replacement/expectedCount`；幻灯片 `slide-replace-all` 用 `old/new`。不要互相套用；本机不支持的参数组合不能改写用户目标来规避。
 - **幻灯片改蓝色**：文字用 `slide-text-format` 的 `color`；形状填充用 `slide-shape-format` 的 `fillColor`。`slideId` 是页 ID，`shapeName` 是该页真实且唯一的对象名称，不能填页 ID 或抓包里的 `spRef`。主题用 `slide-theme`，当前母版内换版式用 `slide-layout`，ID 从 inspect 获取。仅填充/线色/层级不要求显式几何；旋转/水平居中仍有几何限制，以当前版本契约为准。
-- **表格区域**：`sheet-values` 是 `editor` 动作，不是 `phase3` 动作。写值的 payload 是 `{"range":"真实工作表名!A1:B1","resource":{"values":[["姓名","分数"]]}}`；只把裸 `values` 放顶层不生效。公式、格式和单元格值按各自动作处理。
+- **表格区域**：`sheet-values` 是 `editor` 动作，不是 `phase3` 动作。写值的 payload 是 `{"range":"真实工作表名!A1:B1","resource":{"values":[["姓名","分数"]]}}`；只把裸 `values` 放顶层不生效。`sheet-update` 写 `"=…"` 只得到文本，不会计算：新建带公式的表走本地 `.xlsx` 清缓存后 `import`，改在线表的公式走页面，见[公式与分析手册](https://github.com/shimo-office/office-suites/blob/main/docs/sheet-formulas.md)。
 - **应用表格记录**：inspect 默认只列部分记录，不能据此断言全表只有这些记录；检查 `recordCount` 和分页/限制参数。写入的条件、字段类型和依赖限制查对应动作。
 - **表单题号**：改已有题/提交答案用当前真实 GUID；新增题可按契约分配唯一 GUID。手册的 `text01` 不能直接当成现有题号；未知题号应核对，不擅自新增题或丢弃答案。草稿修改成功不代表已发布，预览成功不代表已交答卷。
 
