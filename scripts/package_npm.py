@@ -215,7 +215,9 @@ def build(root, assets_dir, out_dir, tag=None):
     manifest = {name: hashlib.sha256(data).hexdigest() for name, data in binaries.items()}
     metadata = {
         'name': 'shimo-net-cli', 'version': version,
-        'description': 'Shimo office CLI with bundled native binaries for macOS, Linux and Windows.',
+        'description': ('Shimo Office Suite Private Deployment CLI: a command-line client and AI assistant skill '
+                        'for working with Shimo files in natural language or with commands, within your '
+                        "account's permissions. Bundles native binaries for macOS, Linux and Windows."),
         'license': 'SEE LICENSE IN LICENSE',
         'author': 'shimo-office',
         'homepage': 'https://github.com/shimo-office/office-suites',
@@ -228,7 +230,7 @@ def build(root, assets_dir, out_dir, tag=None):
     }
     readme = f'''# shimo-net-cli {version}
 
-石墨 shimo.net 及客户私有部署的命令行工具。npm 包名是 `shimo-net-cli`，安装后的命令是 `shimo-net`。
+石墨办公套件私有部署 CLI：既是命令行客户端，也是 AI 助手技能，在账号授权范围内用自然语言或命令查找、读取、整理和编辑石墨文件，支持 shimo.net 与客户私有部署。npm 包名是 `shimo-net-cli`，安装后的命令是 `shimo-net`；本包只安装命令行程序，助手技能另行接入。
 
 ```sh
 npm install --global shimo-net-cli@{version} --registry=https://registry.npmjs.org

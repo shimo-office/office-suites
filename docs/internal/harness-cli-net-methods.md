@@ -1,6 +1,6 @@
 # shimo-net CLI 完整方法附录
 
-附件 A，配套：[跨 Agent 共享登录态与接入方案](harness-cli-net-integration.md)。本附录由当前源码构建的 `0.9.33 schema --json` 核对，供 Harness 开发侧映射工具。能力目录含 API、页面动作和禁用项，不代表全部能力都能无浏览器执行。
+附件 A，配套：[跨 Agent 共享登录态与接入方案](harness-cli-net-integration.md)。本附录由当前源码构建的 `0.9.33 schema --json` 核对，供[石墨 Office](https://shimo.net/products/office-desktop) 开发侧映射工具。能力目录含 API、页面动作和禁用项，不代表全部能力都能无浏览器执行。
 
 ## 命令目录
 
@@ -102,7 +102,7 @@ schema 将 `37.2` 关联字段列为 deferred；动作名存在不等于任意�
 ## 打包和工具注册
 
 1. 按平台打包原生二进制；锁定版本并用 `version/schema` 核对。npm 包名为 `shimo-net-cli`，可执行名为 `shimo-net`，安装不是登录。
-2. 随包提供[权威技能说明](../agent/SKILL.md)，保证与 CLI 版本匹配；本构建 Harness 设置自己的 `DSH_HOME`，不能假设写入用户 `~/.dsh/skills` 就已被宿主识别。通过实际技能加载机制注册并验证。
+2. 随包提供[权威技能说明](../agent/SKILL.md)，保证与 CLI 版本匹配；当前构建的石墨 Office 设置自己的 `DSH_HOME`，不能假设写入用户 `~/.dsh/skills` 就已被宿主识别。通过实际技能加载机制注册并验证。
 3. 建议工具映射分成查询、文件写入、编辑器动作和打开页面；不要把任意 shell 字符串当工具参数。登录态通过主文档的适配器取得。
 4. CLI 当前没有稳定的逐命令 JSON Schema/payload 类型声明；`schema` 是能力发现目录，适配层仍需按动作校验参数，不要直接把目录当成完整工具参数校验器。
 5. 所有返回保留退出码、业务结果、验证状态与产物路径；记录中不包含 Cookie、环境变量快照或私密账号明细。
@@ -111,8 +111,8 @@ schema 将 `37.2` 关联字段列为 deferred；动作名存在不等于任意�
 
 - 数据命令成功通常在 stdout 输出 JSON；失败非 0，在 stderr 输出 {"ok":false,"error":"..."}，可能附带部分结果。退出码 1 为一般失败，2 为未知命令。登录/退出/help 可能仍输出文本。
 - 处理超时、取消和有界输出；成功不等于编辑已核验，仍检查 verified/actionVerified 及证据范围。写请求失败后先读回，禁止盲目重放。
-- --no-browser 适用于 API 路径；部分 editor 与 phase3 动作依赖临时浏览器，当前没有附着 Harness WebContents 的公开参数。open 使用独立 open-profile，不注入 CLI 会话。
+- --no-browser 适用于 API 路径；部分 editor 与 phase3 动作依赖临时浏览器，当前没有附着到石墨 Office WebContents 的公开参数。open 使用独立 open-profile，不注入 CLI 会话。
 - session 有 status/harvest/import/watch/logout。import 从 stdin 读 cookie 头或带 Domain/Path 属性的 cookies 数组，缺 sid 拒绝写入；记录已存在时，不带 --expected-revision 只允许同一 sid 的属性刷新，切号与退出后恢复必须带当前 revision。watch 轮询 revision，输出不含 cookie 值。status 不证明在线有效，需用 whoami。
 - 共享会话的 cookie 按实际请求地址过滤（Domain、Path 前缀、Secure 只发 https、Expires）；sid 不适用时命令直接失败，不回退钥匙串或环境变量。
 - 响应 Set-Cookie 会合并回共享会话（source: renew），续期对其他端可见。没有常驻进程，也没有从 CLI 到宿主的主动回调；宿主靠 watch 或读文件感知变化。
-- 正式共享模式必须让所有 Agent 与 Harness 使用同一个状态目录；不得用独立状态目录、常驻注入 SHIMO_NET_COOKIE 或单向注入代替同步。SHIMO_NET_COOKIE 优先于共享会话，常驻注入会让共享退出失效。石墨办公关闭后会话文件仍可供 CLI 使用。
+- 正式共享模式必须让所有 Agent 与石墨 Office 使用同一个状态目录；不得用独立状态目录、常驻注入 SHIMO_NET_COOKIE 或单向注入代替同步。SHIMO_NET_COOKIE 优先于共享会话，常驻注入会让共享退出失效。石墨 Office 关闭后会话文件仍可供 CLI 使用。

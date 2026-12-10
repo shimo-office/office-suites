@@ -7,7 +7,7 @@
 | 一期 · 基础版 | 文件与目录、Go 程序、Windows、初始化与登录 | [v0.9.1](https://github.com/shimo-office/office-suites/releases/tag/v0.9.1) | `2d97d8d` | 8 |
 | 二期 · 通用编辑 | 通用编辑器、轻文档、电子表格及页面核验 | [v0.9.13](https://github.com/shimo-office/office-suites/releases/tag/v0.9.13) | `ce09fc3` | 8 |
 | 三期 · 高级套件 | 文稿、幻灯片、应用表格、表单及分发完善 | [v0.9.27](https://github.com/shimo-office/office-suites/releases/tag/v0.9.27) | `a40ee02` | 11 |
-| 四期 · Harness 接入 | 会话导入、切号、退出、续期、宿主浏览器及前期修复 | [v0.9.42](https://github.com/shimo-office/office-suites/releases/tag/v0.9.42) | `2d8cffc` | 11 |
+| 四期 · 石墨 Office 接入 | 会话导入、切号、退出、续期、宿主浏览器及前期修复 | [v0.9.42](https://github.com/shimo-office/office-suites/releases/tag/v0.9.42) | `2d8cffc` | 11 |
 | 五期 · 管理与集成 | 39 项文件、模板、审计、上传、导出与版本管理 | [v0.9.44](https://github.com/shimo-office/office-suites/releases/tag/v0.9.44) | `7888caa` | 11 |
 
 这些版本是历史累计快照：早期版本的具体支持范围以当时的命令和验收记录为准，后续补强随累积版本提供。v0.9.3 的历史 Release 没有资产，因此一期选择实际有交付程序的 v0.9.1。
@@ -26,7 +26,7 @@ npm install -g shimo-net-cli@latest
 
 ## 阶段命名与来源
 
-最新 Roadmap 的四期专指 Harness 会话接入，五期指 v0.9.43–v0.9.44 完成的 39 项能力。旧提交、旧技能和历史测试报告中，这组 39 项能力曾称为“四期”；本次统一阶段目录和 Release 说明为“五期”，原始版本包保留其历史字节与标签。
+最新 Roadmap 的四期专指[石墨 Office](https://shimo.net/products/office-desktop)（原 Office Harness）会话接入，五期指 v0.9.43–v0.9.44 完成的 39 项能力。旧提交、旧技能和历史测试报告中，这组 39 项能力曾称为“四期”；本次统一阶段目录和 Release 说明为“五期”，原始版本包保留其历史字节与标签。
 
 GitHub 主线以五个提交呈现累计阶段；Gitee 镜像保持相同的五个阶段，首页链接本地化合并到最后一个镜像提交。原有版本标签保留原始来源，因而历史标签仍可查看整理前的代码；这与主线的五个提交分开计算。已有克隆可能因主线历史变化提示分叉，备份本地改动后重新克隆或重新对齐新主线。
 
