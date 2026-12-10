@@ -111,13 +111,29 @@ def check(root=ROOT):
         errors.append('DSH skill installation must keep the shimo-net-cli/SKILL.md destination')
     if (root / 'docs/images/0.9.6').exists():
         errors.append('internal images still use a version-named directory')
-    skill = root / 'docs/agent/SKILL.md'
-    if skill.exists():
-        declared = re.search(r'(?m)^version:\s*(\S+)',skill.read_text(encoding='utf-8'))
-        version = re.search(r'const version = "([^"]+)"',(root / 'cli/main.go').read_text(encoding='utf-8'))
-        if not declared or not version or declared.group(1) != version.group(1):
-            errors.append('skill and CLI versions differ')
+    errors.extend(skill_version_errors(root))
     return pages, errors
+
+
+def skill_version_errors(root):
+    """The skill and its legacy redirect must declare the CLI's version.
+
+    cli/SKILL.md is only a redirect, but a client that installed it still reads
+    its version, so it may not lag behind a release.
+    """
+    skill = root / 'docs/agent/SKILL.md'
+    if not skill.exists():
+        return []
+    version = re.search(r'const version = "([^"]+)"', (root / 'cli/main.go').read_text(encoding='utf-8'))
+    declared = re.search(r'(?m)^version:\s*(\S+)', skill.read_text(encoding='utf-8'))
+    if not declared or not version or declared.group(1) != version.group(1):
+        return ['skill and CLI versions differ']
+    redirect = root / 'cli/SKILL.md'
+    if redirect.exists():
+        stale = re.search(r'(?m)^version:\s*(\S+)', redirect.read_text(encoding='utf-8'))
+        if stale and stale.group(1) != version.group(1):
+            return [f'cli/SKILL.md declares {stale.group(1)}, CLI is {version.group(1)}']
+    return []
 
 
 def main():

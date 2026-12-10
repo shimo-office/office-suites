@@ -1,6 +1,6 @@
 # 参与贡献
 
-`shimo-net` 是石墨办公套件的私有部署 CLI。本仓库的源码用于公开分发与问题反馈，**不采用开源许可**：复制、修改、分发或商业使用须事先获得 shimo-office 团队书面授权，条款见 [LICENSE](LICENSE)。代码贡献以邀请或事先沟通为前提，未经沟通的 PR 可能无法合并。
+石墨办公套件私有部署 CLI（简称 shimo-net-cli，命令 `shimo-net`）既是命令行客户端，也是 AI 助手技能。本仓库的源码用于公开分发与问题反馈，**不采用开源许可**：复制、修改、分发或商业使用须事先获得 shimo-office 团队书面授权，条款见 [LICENSE](LICENSE)。代码贡献以邀请或事先沟通为前提，未经沟通的 PR 可能无法合并。
 
 ## 反馈问题
 
@@ -44,7 +44,7 @@ Windows / Linux 两个平台都会跑全量测试，改动涉及路径、凭据�
 ## 分支与发布
 
 1. 从 `main` 拉分支开发，通过 PR 合入，保持 `main` 可发布。
-2. 合入后更新 `CHANGELOG.md`，并把两处版本号对齐：`cli/main.go` 的 `version` 常量与 `docs/agent/SKILL.md` 的 `version` 字段。打包脚本会校验两者与标签一致，不一致直接失败。
+2. 合入后更新 `CHANGELOG.md`，并把三处版本号对齐：`cli/main.go` 的 `version` 常量、`docs/agent/SKILL.md` 与旧路径跳转页 `cli/SKILL.md` 的 `version` 字段。打包脚本会校验前两者与标签一致，文档检查会校验三者一致，不一致直接失败。
 3. 在 `main` 的最新提交上打 `vX.Y.Z` 标签并推送。标签触发的 `Release` 工作流会：
    - 校验标签必须位于 `main`；
    - 跑与 CI 相同的测试与覆盖率门槛；

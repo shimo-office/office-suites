@@ -20,9 +20,9 @@
 - 收敛写入后核验、凭据脱敏、文件落盘、错误恢复和权限边界。
 - 完善 npm 自包含程序分发、技能包及助手接入文档。历史保留项按原验收记录标注。
 
-## 四期 · Office Harness 与共享会话 — v0.9.42
+## 四期 · 石墨 Office 与共享会话 — v0.9.42
 
-- 通过 session import/status/clear/export 等入口复用客户端会话，处理同源隔离、切换账号、退出同步、续期和并发版本控制。
+- 通过 session import/status/clear/export 等入口复用[石墨 Office](https://shimo.net/products/office-desktop) 等客户端的会话，处理同源隔离、切换账号、退出同步、续期和并发版本控制。
 - 完善宿主浏览器附着、受限运行环境、登录与资源就绪状态判断。
 - 纳入前期功能的后续修复，包括表格页面动作、PDF 导出及轻文档文字写入。
 

@@ -40,7 +40,7 @@ type lightDocFlow struct {
 func newLightDocFlow(t *testing.T, action, payload, target string, md func(export int) string, reply func(expr string, stub *lightDocStub) any) *lightDocFlow {
 	t.Helper()
 	t.Setenv("SHIMO_NET_COOKIE", "sid=test")
-	t.Setenv("SHIMO_NET_HOME", t.TempDir())
+	t.Setenv("SHIMO_NET_STATE_DIR", t.TempDir())
 
 	flow := &lightDocFlow{dir: t.TempDir()}
 	flow.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -115,7 +115,7 @@ func keys(m map[string]string) []string {
 }
 
 func helpText() string {
-	return `shimo-net ` + version + ` —— shimo.net 接口（` + strconv.Itoa(len(capabilityScenarioNames)) + ` 个场景，` + strconv.Itoa(capabilityCount) + ` 项能力；含 API、页面操作和人工禁用目录）
+	return `shimo-net ` + version + ` —— 石墨办公套件私有部署 CLI（shimo-net-cli）：命令行客户端兼 AI 助手技能，按当前账号权限操作石墨文件（` + strconv.Itoa(len(capabilityScenarioNames)) + ` 个场景，` + strconv.Itoa(capabilityCount) + ` 项能力；含 API、页面操作和人工禁用目录）
 
 用法:
   shimo-net init [--origin URL]                    初始化产品网址并校验可达

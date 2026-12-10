@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -19,6 +20,13 @@ type WSConn struct {
 	conn    net.Conn
 	rd      *bufio.Reader
 	onEvent func(map[string]any)
+}
+
+// wsTLSConfig is the client config for wss:// endpoints, which
+// SHIMO_NET_CDP_URL accepts. The certificate is verified as usual; tests
+// replace this to trust their own server.
+var wsTLSConfig = func(host string) *tls.Config {
+	return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
 }
 
 func dialWS(rawURL string) (*WSConn, error) {
@@ -38,12 +46,21 @@ func dialWSWithTimeout(rawURL string, timeout time.Duration) (*WSConn, error) {
 	port := u.Port()
 	if port == "" {
 		port = "80"
+		if u.Scheme == "wss" {
+			port = "443"
+		}
 	}
 	path := u.RequestURI()
 	if path == "" {
 		path = "/"
 	}
-	conn, err := (&net.Dialer{Deadline: deadline}).Dial("tcp", net.JoinHostPort(host, port))
+	dialer := &net.Dialer{Deadline: deadline}
+	var conn net.Conn
+	if u.Scheme == "wss" {
+		conn, err = tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, port), wsTLSConfig(host))
+	} else {
+		conn, err = dialer.Dial("tcp", net.JoinHostPort(host, port))
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,6 @@
-<h1 align="center">shimo-net</h1>
+<h1 align="center">Shimo Office Suite Private Deployment CLI</h1>
 
-<p align="center"><strong>Shimo Office in your terminal and AI assistant</strong><br />Find files · Read content · Manage folders · Edit spreadsheets<br />For shimo.net and private deployments</p>
+<p align="center"><strong>shimo-net-cli</strong><br />A command-line client and an AI assistant skill in one<br />Find, read, organize and edit Shimo files in natural language or with commands, within your account's permissions<br />For shimo.net and private deployments</p>
 
 <p align="center">
   <a href="README.md">简体中文</a> · <strong>English</strong><br />
@@ -17,7 +17,7 @@
 
 ## What you can do
 
-`shimo-net` connects Shimo files to command-line and AI workflows. Run commands yourself, or let an assistant with local tools follow the Skill instructions and run them for you.
+shimo-net-cli connects Shimo files to command-line and AI workflows. Run the `shimo-net` command yourself, or let an assistant with local tools follow the skill and run it for you; either way it can only do what your account is permitted to do.
 
 | Capability | Typical tasks |
 |---|---|

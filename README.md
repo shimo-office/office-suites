@@ -1,6 +1,6 @@
-<h1 align="center">shimo-net</h1>
+<h1 align="center">石墨办公套件私有部署 CLI</h1>
 
-<p align="center"><strong>在终端和 AI 助手中使用石墨办公</strong><br />搜索文件 · 读取内容 · 管理目录 · 编辑表格<br />支持 shimo.net 与客户私有部署</p>
+<p align="center"><strong>shimo-net-cli</strong><br />既是命令行客户端，也是 AI 助手技能<br />在账号授权范围内，用自然语言或命令查找、读取、整理和编辑石墨文件<br />支持 shimo.net 与客户私有部署</p>
 
 <p align="center">
   <strong>简体中文</strong> · <a href="README.en.md">English</a><br />
@@ -17,7 +17,7 @@
 
 ## 能做什么
 
-`shimo-net` 把石墨文件接入命令行和 AI 工作流。你可以自己运行命令，也可以让支持本机工具的助手读取 Skill 后代为执行。
+shimo-net-cli 把石墨文件接入命令行和 AI 工作流。你可以自己运行 `shimo-net` 命令，也可以让支持本机工具的助手读取技能后代为执行；两种方式都只能做当前账号有权限做的事。
 
 | 能力 | 常见用途 |
 |---|---|

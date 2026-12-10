@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -244,10 +245,15 @@ func (a *App) canRelogin(err error) bool {
 	return false
 }
 
+// httpUnauthorized matches the status text this CLI writes for a rejected
+// session ("HTTP 401"). A bare "401" is not enough: file names, row numbers and
+// server bodies quoted in an error can contain it without being an auth failure.
+var httpUnauthorized = regexp.MustCompile(`HTTP 401\b`)
+
 func isAuthError(err error) bool {
 	if err == nil {
 		return false
 	}
 	s := err.Error()
-	return strings.Contains(s, "401") || strings.Contains(s, "未登录") || strings.Contains(s, "登录已过期") || strings.Contains(s, "登录不可用")
+	return httpUnauthorized.MatchString(s) || strings.Contains(s, "未登录") || strings.Contains(s, "登录已过期") || strings.Contains(s, "登录不可用")
 }

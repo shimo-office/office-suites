@@ -726,8 +726,11 @@ func TestLightDocOfflineCommandsRejectBeforeNetwork(t *testing.T) {
 		// 走到导出这一步会因为没有登录态而失败；此时必须留下证据目录，
 		// 并明确说明「未执行写入」，不能让人以为内容已经改过。
 		t.Run(action+"/导出失败留证", func(t *testing.T) {
+			// An empty state dir and no browser reuse: the export must fail for
+			// want of a session, never by reaching this machine's real sign-in.
 			t.Setenv("SHIMO_NET_COOKIE", "")
-			t.Setenv("SHIMO_NET_HOME", t.TempDir())
+			t.Setenv("SHIMO_NET_STATE_DIR", t.TempDir())
+			t.Setenv("SHIMO_NET_DISABLE_HARVEST", "1")
 			argv := append([]string{}, argv...)
 			argv = append(argv, "--out", t.TempDir())
 			a := newApp(argv)

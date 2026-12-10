@@ -1,8 +1,8 @@
-# 石墨办公 × shimo-net CLI：登录态统一与接入
+# 石墨 Office × shimo-net CLI：登录态统一与接入
 
-目标：同一台机器、同一系统用户下，石墨办公和任何 Agent 里的 `shimo-net` CLI 共用一份 net 登录态。任一端登录、切号、退出或续期，其他端下一次调用即生效，不需要各自重登。
+目标：同一台机器、同一系统用户下，[石墨 Office](https://shimo.net/products/office-desktop) 和任何 Agent 里的 `shimo-net` CLI 共用一份 net 登录态。任一端登录、切号、退出或续期，其他端下一次调用即生效，不需要各自重登。
 
-CLI 0.9.28 起有共享会话；0.9.29 补退出可靠性、并发优先级与 Cookie 属性传递；0.9.30 补 cookie 发送范围与所有写入路径的版本前提；0.9.31 补浏览器调试链路失败时的诊断；0.9.32 把轻文档的字符、段落、查找替换、表格、图片做成可直接调用的动作，0.9.33 补上全文样式。石墨办公侧只需接四个动作。
+CLI 0.9.28 起有共享会话；0.9.29 补退出可靠性、并发优先级与 Cookie 属性传递；0.9.30 补 cookie 发送范围与所有写入路径的版本前提；0.9.31 补浏览器调试链路失败时的诊断；0.9.32 把轻文档的字符、段落、查找替换、表格、图片做成可直接调用的动作，0.9.33 补上全文样式。石墨 Office 侧只需接四个动作。
 
 ## 1. 做法
 
@@ -13,7 +13,7 @@ CLI 0.9.28 起有共享会话；0.9.29 补退出可靠性、并发优先级与 C
 
 ## 2. 两边现在把登录态存在哪
 
-| | shimo-net CLI | 石墨办公 |
+| | shimo-net CLI | 石墨 Office |
 |:----|:----|:----|
 |主存储|macOS 钥匙串；Windows 为本地文件|Electron userData 下的 `Cookies`（Chromium SQLite）|
 |元数据|`~/.shimo-net-cli/credentials.json`（0600）|登录/退出标记文件|
@@ -27,16 +27,16 @@ CLI 侧的细节：
 * 钥匙串不可写时，cookie 退化为写在 `credentials.json` 的 `cookie` 字段（同样 0600）。
 * Windows 没有钥匙串，`%AppData%\shimo-net-cli` 下直接落文件。
 
-石墨办公侧以本次核对的内部构建为准：`~/Library/Application Support/com.shimo.desktop.main.test/`。`Cookies` 是 Chromium SQLite，该构建里 `sid` 为明文、文件 0600；登录与退出另有标记文件；网页会话走 Electron 默认 Session，和智能体界面的 Session 分开。正式版目录名不同，结构一致；正式版没有核对，接入前需自行确认这一点。
+石墨 Office 侧以本次核对的内部构建为准：`~/Library/Application Support/com.shimo.desktop.main.test/`。`Cookies` 是 Chromium SQLite，该构建里 `sid` 为明文、文件 0600；登录与退出另有标记文件；网页会话走 Electron 默认 Session，和智能体界面的 Session 分开。正式版目录名不同，结构一致；正式版没有核对，接入前需自行确认这一点。
 
 ### 2.1 能不能直接共用
 
 **值可以，文件不行。**
 
-* 值可以：把石墨办公的 cookie 头仅在内存里交给 CLI 执行 `whoami`，返回账号与 CLI 钥匙串账号一致，退出码 0。同一份会话对服务端有效。
+* 值可以：把石墨 Office 的 cookie 头仅在内存里交给 CLI 执行 `whoami`，返回账号与 CLI 钥匙串账号一致，退出码 0。同一份会话对服务端有效。
 * 文件不行，三个原因：
   1. CLI 存的 cookie 没有 Domain / Path / Expires，写回浏览器库会丢属性；
-  2. 两边 key 算法不同：CLI 用带端口的 `canonicalOrigin`，石墨办公的退出标记用 `new URL().origin`；
+  2. 两边 key 算法不同：CLI 用带端口的 `canonicalOrigin`，石墨 Office 的退出标记用 `new URL().origin`；
   3. CLI 旧存储没有持久"已退出"状态，复制文件无法表达退出。
 
 所以方案是**另存一份带元数据的会话文件**，两边都读写它，原生存储各自保留。
@@ -84,10 +84,10 @@ SHIMO_NET_STATE_DIR 改整体位置，SHIMO_NET_SESSION_DIR 只改 sessions 位�
 
 |事件|谁写|其他端如何生效|
 |:----|:----|:----|
-|登录成功|石墨办公或 CLI 调 `session import`|下一条 CLI 命令直接使用；石墨办公读文件或收 watch 事件|
+|登录成功|石墨 Office 或 CLI 调 `session import`|下一条 CLI 命令直接使用；石墨 Office 读文件或收 watch 事件|
 |切号|同上，覆盖写入|`revision` 变化即视为换号，在途任务失效|
 |退出|`session logout`（只标记）或 `logout`（同时清本机凭据）|其他 CLI 立刻报"共享会话已退出登录"，不回退旧凭据|
-|续期|CLI 收到 `Set-Cookie` 自动合并（`source: renew`）；石墨办公拿到新 cookie 时主动 `import`|双方各自下一次调用使用新值|
+|续期|CLI 收到 `Set-Cookie` 自动合并（`source: renew`）；石墨 Office 拿到新 cookie 时主动 `import`|双方各自下一次调用使用新值|
 
 一条优先级规则：**退出优先于并发写入，切号必须带版本前提。** 所有写入路径都遵守它，不只 `session import`：
 
@@ -125,7 +125,7 @@ SHIMO_NET_STATE_DIR 改整体位置，SHIMO_NET_SESSION_DIR 只改 sessions 位�
 
 对宿主的要求：**导入时填真实属性，不要一律写成 `path: "/"`。** 把 `Path=/app` 报成 `/`，或者把 Secure 的报成不 Secure，都会让 CLI 把凭据发到浏览器本来不会发的地方。
 
-## 4. 石墨办公接入 CLI
+## 4. 石墨 Office 接入 CLI
 
 |时机|调用|说明|
 |:----|:----|:----|
@@ -296,10 +296,10 @@ shimo-net phase3 <文稿链接> --action document-layout-inspect --json
 
 共享成立的前提，缺一条就会退化成"看起来同步了"：
 
-1. 所有 Agent 与石墨办公用同一个状态目录：同一个系统用户，不覆盖 `SHIMO_NET_STATE_DIR` / `SHIMO_NET_SESSION_DIR`。
+1. 所有 Agent 与石墨 Office 用同一个状态目录：同一个系统用户，不覆盖 `SHIMO_NET_STATE_DIR` / `SHIMO_NET_SESSION_DIR`。
 2. 不要常驻注入 `SHIMO_NET_COOKIE`。它优先于共享会话，退出标记对它无效，只能用于临时排障。
 3. CLI 版本需 0.9.33 及以上：0.9.28 起有共享会话，0.9.30 才补齐 cookie 范围的属性过滤和全路径的版本前提，0.9.32 才有轻文档的编辑动作，0.9.33 才有全文样式。更早的版本只读自己的钥匙串，不参与同步。
-4. 石墨办公关闭不影响共享：会话文件独立存在，CLI 照常可用。
+4. 石墨 Office 关闭不影响共享：会话文件独立存在，CLI 照常可用。
 5. 退出必须由一端显式调用 `logout` 或 `session logout`；不调用就不会产生 `signedOut` 记录。
 
 ## 9. 迁移与兼容
@@ -316,7 +316,7 @@ shimo-net phase3 <文稿链接> --action document-layout-inspect --json
 
 |项|结果|
 |:----|:----|
-|石墨办公当前 cookie 交给 CLI 调 `whoami`|通过，账号与 CLI 原会话一致|
+|石墨 Office 当前 cookie 交给 CLI 调 `whoami`|通过，账号与 CLI 原会话一致|
 |两个独立 CLI 进程读同一会话|读到同一账号|
 |CLI A 标记退出后，CLI B 发请求|被拒绝，退出码 1|
 |登录期间并发退出|登录镜像冲突，退出状态保留|
@@ -324,7 +324,7 @@ shimo-net phase3 <文稿链接> --action document-layout-inspect --json
 
 没验证：
 
-* 石墨办公的 `CloudSession` 适配器还没实现。所以"CLI 登录或续期后宿主能否及时更新 Electron 会话""在途任务会不会失效"都没跑过，属于待开发、待验收。
+* 石墨 Office 的 `CloudSession` 适配器还没实现。所以"CLI 登录或续期后宿主能否及时更新 Electron 会话""在途任务会不会失效"都没跑过，属于待开发、待验收。
 * 服务端实际会轮换哪些 cookie 没有确认。接入时按 4.1 全量比对，不要假设只有 `sid`。
 
 这套方案的定位是同一台机器、同一系统用户下的低复杂度共享，不是更强的隔离。要降低单个 Agent 泄露 cookie 的影响，得让本机服务持有会话、只暴露受限操作接口，而不是让所有 Agent 直接读文件——那是把 §3 换成 socket 中心再加权限分级，目前没做。

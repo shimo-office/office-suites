@@ -7,7 +7,36 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from check_docs import link_errors, tracking_errors, main, ROOT
+from check_docs import link_errors, tracking_errors, main, skill_version_errors, ROOT
+
+
+class SkillVersionChecks(unittest.TestCase):
+    def write_repo(self, root, cli, skill, redirect=None):
+        (root / 'cli').mkdir()
+        (root / 'docs/agent').mkdir(parents=True)
+        (root / 'cli/main.go').write_text(f'const version = "{cli}"\n', encoding='utf-8')
+        (root / 'docs/agent/SKILL.md').write_text(f'---\nversion: {skill}\n---\n', encoding='utf-8')
+        if redirect is not None:
+            (root / 'cli/SKILL.md').write_text(f'---\nversion: {redirect}\n---\n', encoding='utf-8')
+
+    def test_matching_skill_and_redirect_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_repo(root, '1.2.3', '1.2.3', '1.2.3')
+            self.assertEqual(skill_version_errors(root), [])
+
+    def test_stale_redirect_version_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_repo(root, '1.2.3', '1.2.3', '1.2.2')
+            self.assertEqual(skill_version_errors(root),
+                             ['cli/SKILL.md declares 1.2.2, CLI is 1.2.3'])
+
+    def test_skill_version_must_match_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_repo(root, '1.2.3', '1.2.2')
+            self.assertEqual(skill_version_errors(root), ['skill and CLI versions differ'])
 
 
 class LinkChecks(unittest.TestCase):
