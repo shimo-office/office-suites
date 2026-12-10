@@ -33,12 +33,11 @@
 - 支持云附件最近使用控制、常规命令更新提示，以及对应帮助、技能说明和失败恢复。
 - 线上主动回调、登记和下载内容比对通过；服务商回调分支由模拟测试覆盖。发布 CI 覆盖率 Linux 81.12%、Windows 80.99%，CodeQL 通过。
 
-## v0.9.45 · 表格公式手册与问题修复
+## 后续版本 · 表格公式手册与问题修复 — v0.9.45
 
-- 技能新增[电子表格公式与分析手册](docs/sheet-formulas.md)：说明 `sheet-update` 写入的 `=…` 只是文本、带公式的新表走本地 `.xlsx` 清缓存后导入，以及布局、已验证函数和交付前检查；SkillHub / WorkBuddy 包随附该手册。
-- 只读命令加 `--relogin` 时，只在出现 `HTTP 401` 或明确的未登录提示时重新登录；文件名、行号或服务端报错里的 401 不再误触发。
-- `SHIMO_NET_CDP_URL` 指向 `wss://` 端点时改用 TLS 连接，并照常校验证书；此前会以明文连接而失败。
-- 统一产品名称：石墨办公套件私有部署 CLI（简称 shimo-net-cli，命令 `shimo-net`），帮助首行与 npm 包说明同步；Office Harness 更名为[石墨 Office](https://shimo.net/products/office-desktop)。
-- 维护：两项轻文档测试改用临时状态目录，不再读取开发者本机登录态；文档检查覆盖旧路径技能跳转页的版本号。
+- 技能新增电子表格公式与分析手册，覆盖公式写入方式、表格布局、已验证函数和交付前检查；SkillHub 与 WorkBuddy 包随附。
+- 修正只读命令重新登录的判定，仅在会话失效时触发；完善宿主浏览器附着对加密调试端点的支持。
+- 统一产品名称为石墨办公套件私有部署 CLI（shimo-net-cli），同步帮助、npm 包说明及文档；Office Harness 更名为[石墨 Office](https://shimo.net/products/office-desktop)。
+- 发布 CI 覆盖率 Linux 81.06%、Windows 80.93%，CodeQL 通过。
 
 阶段归档保持历史版本标签及保留资产的原始字节。最新可安装版本为 v0.9.45。
