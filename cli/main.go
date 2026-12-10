@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const version = "0.9.44"
+const version = "0.9.45"
 
 func main() {
 	app := newApp(os.Args[1:])
